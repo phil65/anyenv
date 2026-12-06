@@ -179,8 +179,10 @@ class ProcessManager(ProcessManagerProtocol):
 
         proc = self._processes[process_id]
         exit_code = await proc.wait_for_exit()
-        if process_id in self._output_tasks:
-            await self._output_tasks[process_id]
+        if (task := self._output_tasks.get(process_id)) is not None:
+            # Not `await task`: a task cancelled by `kill_process()` would re-raise
+            # its cancellation here, in the caller.
+            await asyncio.wait({task})
 
         return exit_code
 
@@ -199,10 +201,9 @@ class ProcessManager(ProcessManagerProtocol):
 
         proc = self._processes[process_id]
         await proc.kill()
-        if process_id in self._output_tasks:
-            self._output_tasks[process_id].cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await self._output_tasks[process_id]
+        if (task := self._output_tasks.pop(process_id, None)) is not None:
+            task.cancel()
+            await asyncio.wait({task})
 
         logger.info("Killed process %s", process_id)
 

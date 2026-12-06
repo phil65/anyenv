@@ -340,3 +340,18 @@ def test_truncation_keeps_output_within_limit(stdout: str, stderr: str):
     assert stderr.endswith(out.stderr)
     if stderr:
         assert out.stderr  # the tail of stderr survives
+
+
+async def test_wait_for_exit_after_kill_returns_the_exit_code(process_manager: ProcessManager):
+    """Waiting for a killed process reports its exit, not the output task's cancellation."""
+    process_id = await process_manager.start_process(
+        sys.executable, ["-c", "import time; time.sleep(30)"]
+    )
+    await process_manager.kill_process(process_id)
+
+    with anyio.fail_after(10):
+        exit_code = await process_manager.wait_for_exit(process_id)
+
+    assert exit_code != 0
+    output = await process_manager.get_output(process_id)
+    assert output.exit_code == exit_code
