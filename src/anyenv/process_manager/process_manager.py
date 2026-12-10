@@ -2,7 +2,6 @@
 
 import asyncio
 import codecs
-import contextlib
 from dataclasses import dataclass, field
 from datetime import datetime
 import os
@@ -222,10 +221,11 @@ class ProcessManager(ProcessManagerProtocol):
         proc = self._processes[process_id]
         if await proc.is_running():
             await proc.kill()
-        if process_id in self._output_tasks:
-            self._output_tasks[process_id].cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await self._output_tasks[process_id]
+        if (task := self._output_tasks.get(process_id)) is not None:
+            task.cancel()
+            # Not `suppress(CancelledError)`: that would also swallow the caller's own
+            # cancellation while it waits here.
+            await asyncio.wait({task})
             del self._output_tasks[process_id]
 
         del self._processes[process_id]

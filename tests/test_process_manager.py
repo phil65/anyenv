@@ -355,3 +355,35 @@ async def test_wait_for_exit_after_kill_returns_the_exit_code(process_manager: P
     assert exit_code != 0
     output = await process_manager.get_output(process_id)
     assert output.exit_code == exit_code
+
+
+async def test_release_process_keeps_the_callers_cancellation(process_manager: ProcessManager):
+    """Cancelling release_process() while it waits for the output task cancels the caller."""
+    import asyncio
+
+    process_id = await process_manager.start_process("echo", ["hello"])
+    await process_manager.wait_for_exit(process_id)
+    output_task_started = asyncio.Event()
+    finish = asyncio.Event()
+
+    async def stubborn_output_task() -> None:
+        # Takes a while to wind down after its cancellation (like a slow pipe close).
+        output_task_started.set()
+        try:
+            await asyncio.sleep(30)
+        except asyncio.CancelledError:
+            await finish.wait()
+
+    output_task = asyncio.create_task(stubborn_output_task())
+    process_manager.output_tasks[process_id] = output_task
+    await output_task_started.wait()
+    release = asyncio.create_task(process_manager.release_process(process_id))
+    await asyncio.sleep(0.05)  # release_process now waits for the output task
+    release.cancel()
+    try:
+        with anyio.fail_after(5):
+            await asyncio.wait({release})
+        assert release.cancelled()
+    finally:
+        finish.set()
+        await output_task
