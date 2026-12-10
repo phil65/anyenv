@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 import pytest
 
 import anyenv
-from anyenv.download.httpx_backend.cache import CACHE_DB_NAME
+from anyenv.http.httpx_backend.cache import CACHE_DB_NAME
 
 
 if TYPE_CHECKING:
@@ -79,7 +79,7 @@ def _shift_time(monkeypatch: pytest.MonkeyPatch, seconds: float) -> None:
 
 def test_cache_settings_parse_ttl_and_dir(tmp_path: Path) -> None:
     """Cache settings take a directory and a TTL given as a period."""
-    from anyenv.download.session import CacheSettings
+    from anyenv.http.session import CacheSettings
 
     settings = CacheSettings.create(True, tmp_path, "1w")
     assert settings.directory == tmp_path
@@ -155,7 +155,7 @@ async def test_entry_expires_after_ttl(
 async def _stored_entries(tmp_path: Path, url: str) -> list[tuple[dict[str, str], bytes]]:
     import hishel
 
-    from anyenv.download.httpx_backend.cache import cache_key
+    from anyenv.http.httpx_backend.cache import cache_key
 
     storage = hishel.AsyncSqliteStorage(database_path=str(tmp_path / CACHE_DB_NAME))
     try:
@@ -180,7 +180,7 @@ async def _store_legacy_entry(tmp_path: Path, url: str, encoding: str, body: byt
     """Write an entry like hishel does without anyenv's decoding layer."""
     import hishel
 
-    from anyenv.download.httpx_backend.cache import cache_key
+    from anyenv.http.httpx_backend.cache import cache_key
 
     storage = hishel.AsyncSqliteStorage(database_path=str(tmp_path / CACHE_DB_NAME))
     try:

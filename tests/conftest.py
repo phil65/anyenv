@@ -20,7 +20,7 @@ FLAVOURS = [
 @pytest.fixture(params=FLAVOURS)
 def httpx_flavour(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> str:
     """Run a test once per installed httpx flavour (httpx2, legacy httpx)."""
-    from anyenv.download.httpx_backend import module
+    from anyenv.http.httpx_backend import module
 
     monkeypatch.setattr(module, "HTTPX_MODULE_NAMES", (request.param,))
     return request.param

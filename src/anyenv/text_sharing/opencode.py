@@ -27,7 +27,7 @@ import time
 from typing import TYPE_CHECKING, Literal, Self
 import uuid
 
-from anyenv.download.httpx_backend.module import get_httpx_module
+from anyenv.http.httpx_backend.module import get_httpx_module
 from anyenv.text_sharing.base import ShareResult, TextSharer
 
 

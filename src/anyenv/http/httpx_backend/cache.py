@@ -34,7 +34,7 @@ if TYPE_CHECKING:
     import hishel
     import httpx2 as httpx
 
-    from anyenv.download.http_types import CacheType
+    from anyenv.http.http_types import CacheType
 
 
 logger = logging.getLogger(__name__)

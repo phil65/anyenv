@@ -48,8 +48,8 @@ _SCRIPT = textwrap.dedent(
 
     import anyenv
     import anyenv.text_sharing
-    from anyenv.download import httpx_backend
-    from anyenv.download.session import CacheSettings, create_client
+    from anyenv.http import httpx_backend
+    from anyenv.http.session import CacheSettings, create_client
     from anyenv.text_sharing.opencode import OpenCodeSharer
 
     assert create_client(CacheSettings.create(False))[1].__name__ == "httpx2"
@@ -82,8 +82,8 @@ def test_works_without_legacy_httpx(tmp_path) -> None:
 
 def test_js_transport_and_client_follow_flavour(httpx_flavour: str) -> None:
     """JSTransport and clients are built on the selected httpx flavour."""
-    from anyenv.download.httpx_backend import get_js_transport_class
-    from anyenv.download.session import CacheSettings, create_client
+    from anyenv.http.httpx_backend import get_js_transport_class
+    from anyenv.http.session import CacheSettings, create_client
 
     mod = importlib.import_module(httpx_flavour)
     assert issubclass(get_js_transport_class(httpx_flavour), mod.AsyncBaseTransport)

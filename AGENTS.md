@@ -29,11 +29,11 @@ pre-push hook (`prek install` sets up both).
   `lazy_exports` table and `__all__`. `tests/test_lazy_imports.py` checks that they agree,
   that every name in `tests/public_api_snapshot.json` (the public names of the eager
   3.1.1 `__init__`) still resolves, and the import footprint of `import anyenv`.
-- `anyenv.download` is both a subpackage and the `download()` function: the `__init__`
-  loads the subpackage early and drops its binding, so the name stays the function.
+- `anyenv.download` is the `download()` function; the HTTP layer lives in `anyenv.http`
+  (renamed from `anyenv.download` in 4.0.0, so the names no longer clash).
 - Submodules must import standalone (no reliance on an import order): tested too.
 
-## HTTP layer (`src/anyenv/download/`)
+## HTTP layer (`src/anyenv/http/`)
 
 - One stack: httpx2 (preferred) or legacy httpx (`httpx_backend/module.py` picks the
   flavour); under Pyodide the client gets the fetch transport (`httpx_backend/js_transport.py`).

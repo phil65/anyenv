@@ -2,8 +2,8 @@
 
 from typing import Any
 
-from anyenv.download.httpx_backend.js_transport import get_js_transport_class
-from anyenv.download.httpx_backend.module import get_httpx_module
+from anyenv.http.httpx_backend.js_transport import get_js_transport_class
+from anyenv.http.httpx_backend.module import get_httpx_module
 
 
 def __getattr__(name: str) -> Any:

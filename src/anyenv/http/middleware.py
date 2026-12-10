@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from anyenv.download.http_types import HeaderType
+    from anyenv.http.http_types import HeaderType
 
 type HeaderMiddleware = Callable[[str, HeaderType], HeaderType]
 

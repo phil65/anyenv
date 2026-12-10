@@ -3,7 +3,7 @@
 import functools
 from typing import Any
 
-from anyenv.download.httpx_backend.module import get_httpx_module
+from anyenv.http.httpx_backend.module import get_httpx_module
 
 
 # The browser decodes bodies itself and computes lengths: these response headers

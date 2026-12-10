@@ -28,9 +28,8 @@ SNAPSHOT: list[str] = json.loads((Path(__file__).parent / "public_api_snapshot.j
 ]
 # Public names that are neither re-exports nor in ``__all__``.
 EXTRA_PUBLIC = {"version"}
-# Modules ``import anyenv`` may load: the helper, and the ``anyenv.download`` package
-# (see the comment in ``anyenv/__init__.py``: it keeps ``anyenv.download`` the function).
-LIGHT_IMPORT = {"anyenv", "anyenv._lazy", "anyenv.download", "anyenv.download.middleware"}
+# Modules ``import anyenv`` may load: the package and its lazy-export helper.
+LIGHT_IMPORT = {"anyenv", "anyenv._lazy"}
 SRC = Path(anyenv.__file__ or "").parent
 
 
@@ -129,27 +128,42 @@ def test_submodules_resolve_as_attributes() -> None:
 @pytest.mark.parametrize(
     "first",
     [
-        "import anyenv.download.session",
-        "from anyenv.download.functional import get",
-        "import anyenv.download",
+        "import anyenv.http.session",
+        "from anyenv.http.functional import get",
+        "import anyenv.http",
         "",
     ],
 )
 def test_download_is_the_function(first: str) -> None:
-    """``anyenv.download`` is ``download()``, also after its subpackage's modules load."""
+    """``anyenv.download`` is ``download()``, also after the HTTP subpackage loads."""
     code = (
         f"{first}\n"
         "import anyenv\n"
         "from anyenv import download\n"
-        "from anyenv.download.functional import download as function\n"
+        "from anyenv.http.functional import download as function\n"
         "assert anyenv.download is function, anyenv.download\n"
         "assert download is function, download\n"
     )
     _run(code)
 
 
+def test_download_is_no_subpackage() -> None:
+    """The HTTP layer lives in ``anyenv.http``; ``anyenv.download`` is no module anymore."""
+    out = _run(
+        "import importlib.util, sys, anyenv\n"
+        "import anyenv.http\n"
+        "print(importlib.util.find_spec('anyenv.download') is None)\n"
+        "print('anyenv.download' in sys.modules, callable(anyenv.download))\n"
+        "try:\n"
+        "    import anyenv.download.session\n"
+        "except ModuleNotFoundError:\n"
+        "    print('gone')\n"
+    )
+    assert out.split() == ["True", "False", "True", "gone"]
+
+
 def test_import_anyenv_is_light() -> None:
-    """``import anyenv`` loads no submodule beyond the helper and the download package."""
+    """``import anyenv`` loads no submodule beyond the lazy-export helper."""
     out = _run(
         "import sys, anyenv\n"
         "print(sorted(m for m in sys.modules if m.startswith(('anyenv', 'upath', 'fsspec',"
@@ -196,7 +210,7 @@ def _modules() -> list[str]:
 
 # Optional backends and platform-only modules: importing them needs what they wrap.
 _OPTIONAL = {
-    "anyenv.download.httpx_backend.js_transport": "pyodide",
+    "anyenv.http.httpx_backend.js_transport": "pyodide",
     "anyenv.package_install.micropip_install": "pyodide",
     "anyenv.json_tools.msgspec_provider.provider": "msgspec",
     "anyenv.json_tools.orjson_provider.provider": "orjson",

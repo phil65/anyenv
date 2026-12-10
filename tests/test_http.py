@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 import anyenv
-from anyenv.download.exceptions import RequestError, ResponseError
+from anyenv.http.exceptions import RequestError, ResponseError
 
 
 if TYPE_CHECKING:
@@ -242,7 +242,7 @@ async def test_timeout_raises_request_error(httpx_flavour: str) -> None:
 
 def test_default_timeout_configuration(httpx_flavour: str) -> None:
     """Default client timeout is DEFAULT_TIMEOUT (30 s) with a 10 s connect limit."""
-    from anyenv.download.session import DEFAULT_TIMEOUT, CacheSettings, create_client
+    from anyenv.http.session import DEFAULT_TIMEOUT, CacheSettings, create_client
 
     assert DEFAULT_TIMEOUT == 30.0  # noqa: PLR2004
     client, mod = create_client(CacheSettings.create(False))
@@ -259,7 +259,7 @@ async def test_default_timeout_applies_and_none_disables(
     """Hanging server times out after DEFAULT_TIMEOUT; timeout=None waits past it."""
     import time
 
-    from anyenv.download import session as session_mod
+    from anyenv.http import session as session_mod
 
     monkeypatch.setattr(session_mod, "DEFAULT_TIMEOUT", 0.3)
 
@@ -277,7 +277,7 @@ async def test_session_timeout_and_per_call_override(
     server_url: str, httpx_flavour: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Session timeout applies to helpers inside it; per-call timeout overrides it."""
-    from anyenv.download import session as session_mod
+    from anyenv.http import session as session_mod
 
     monkeypatch.setattr(session_mod, "DEFAULT_TIMEOUT", 0.25)
 
@@ -381,7 +381,7 @@ def test_sync_helpers_apply_header_middlewares(
     server_url: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Sync helpers apply header middlewares."""
-    from anyenv.download.middleware import header_middlewares
+    from anyenv.http.middleware import header_middlewares
 
     def middleware(url: str, headers: dict[str, str]) -> dict[str, str]:
         return {**headers, "X-Middleware": "yes"}
@@ -468,7 +468,7 @@ async def test_session_download(server_url: str, tmp_path: Path) -> None:
 
 async def test_nested_sessions_innermost_wins(server_url: str) -> None:
     """Nested sessions innermost wins."""
-    from anyenv.download.session import current_session
+    from anyenv.http.session import current_session
 
     assert current_session() is None
     async with anyenv.http_session(headers={"X-Level": "outer"}) as outer:
@@ -483,7 +483,7 @@ async def test_nested_sessions_innermost_wins(server_url: str) -> None:
 
 async def test_session_scope_across_tasks(server_url: str) -> None:
     """Tasks started inside a session use it; a session in one task doesn't leak to others."""
-    from anyenv.download.session import current_session
+    from anyenv.http.session import current_session
 
     seen: dict[str, object] = {}
     entered = asyncio.Event()
@@ -512,7 +512,7 @@ async def test_session_scope_across_tasks(server_url: str) -> None:
 
 async def test_task_outliving_its_session_gets_own_client(server_url: str) -> None:
     """Task outliving its session gets own client."""
-    from anyenv.download.session import current_session
+    from anyenv.http.session import current_session
 
     async with anyenv.http_session():
         go = asyncio.Event()
@@ -721,8 +721,8 @@ async def test_pyodide_fetch_failure_is_request_error(
 
 def test_pyodide_transport_is_not_used_elsewhere() -> None:
     """Pyodide transport is not used elsewhere."""
-    from anyenv.download.httpx_backend import get_js_transport_class
-    from anyenv.download.session import CacheSettings, create_client
+    from anyenv.http.httpx_backend import get_js_transport_class
+    from anyenv.http.session import CacheSettings, create_client
 
     client, mod = create_client(CacheSettings.create(False))
     assert not isinstance(client._transport, get_js_transport_class(mod.__name__))  # noqa: SLF001
@@ -732,7 +732,7 @@ async def test_session_is_not_used_from_another_event_loop(
     server: _Server, server_url: str
 ) -> None:
     """Code running on another loop (run_sync copies the context) gets its own client."""
-    from anyenv.download.session import current_session
+    from anyenv.http.session import current_session
 
     async def elsewhere() -> Any:
         return current_session(), await anyenv.get_json(f"{server_url}/json")

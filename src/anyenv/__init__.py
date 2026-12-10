@@ -33,7 +33,7 @@ if TYPE_CHECKING:
         run_in_thread,
         call_and_gather,
     )
-    from anyenv.download.functional import (
+    from anyenv.http.functional import (
         download,
         download_sync,
         get,
@@ -51,7 +51,7 @@ if TYPE_CHECKING:
         post_json,
         post_json_sync,
     )
-    from anyenv.download.exceptions import RequestError, ResponseError, HttpError
+    from anyenv.http.exceptions import RequestError, ResponseError, HttpError
     from anyenv.calling import (
         ThreadGroup,
         method_spawner,
@@ -62,8 +62,8 @@ if TYPE_CHECKING:
     from anyenv.testing import open_in_playground
     from anyenv.json_tools import load_json, JsonLoadError, dump_json, JsonDumpError
     from anyenv.toml_tools import load_toml, TomlLoadError, dump_toml, TomlDumpError
-    from anyenv.download.base import HttpResponse
-    from anyenv.download.session import DEFAULT_TIMEOUT, HttpSession, http_session
+    from anyenv.http.base import HttpResponse
+    from anyenv.http.session import DEFAULT_TIMEOUT, HttpSession, http_session
     from anyenv.os_commands import get_os_command_provider
     from anyenv.process_manager import ProcessManager, ProcessOutput, RunningProcess
     from anyenv.processes import create_process, create_shell_process
@@ -76,8 +76,6 @@ def _version() -> str:
 
 
 if not TYPE_CHECKING:
-    import importlib
-
     __getattr__, __dir__ = lazy_exports(
         __name__,
         {
@@ -89,7 +87,7 @@ if not TYPE_CHECKING:
                 "run_in_thread",
                 "call_and_gather",
             ),
-            "anyenv.download.functional": (
+            "anyenv.http.functional": (
                 "download",
                 "download_sync",
                 "get",
@@ -107,7 +105,7 @@ if not TYPE_CHECKING:
                 "post_json",
                 "post_json_sync",
             ),
-            "anyenv.download.exceptions": ("RequestError", "ResponseError", "HttpError"),
+            "anyenv.http.exceptions": ("RequestError", "ResponseError", "HttpError"),
             "anyenv.calling": (
                 "ThreadGroup",
                 "method_spawner",
@@ -118,23 +116,14 @@ if not TYPE_CHECKING:
             "anyenv.testing": ("open_in_playground",),
             "anyenv.json_tools": ("load_json", "JsonLoadError", "dump_json", "JsonDumpError"),
             "anyenv.toml_tools": ("load_toml", "TomlLoadError", "dump_toml", "TomlDumpError"),
-            "anyenv.download.base": ("HttpResponse",),
-            "anyenv.download.session": ("DEFAULT_TIMEOUT", "HttpSession", "http_session"),
+            "anyenv.http.base": ("HttpResponse",),
+            "anyenv.http.session": ("DEFAULT_TIMEOUT", "HttpSession", "http_session"),
             "anyenv.os_commands": ("get_os_command_provider",),
             "anyenv.process_manager": ("ProcessManager", "ProcessOutput", "RunningProcess"),
             "anyenv.processes": ("create_process", "create_shell_process"),
         },
         computed={"__version__": _version},
     )
-
-    # ``anyenv.download`` is both a subpackage and the re-exported ``download()``. The
-    # import system binds a submodule on its parent package when it first loads it, which
-    # would shadow the function once anything imports ``anyenv.download.*``. Load the
-    # (light) subpackage now and drop that binding: ``anyenv.download`` stays the
-    # function, as with the eager imports.
-    importlib.import_module("anyenv.download")
-    del globals()["download"]
-    del importlib
 
 __all__ = [
     "DEFAULT_TIMEOUT",

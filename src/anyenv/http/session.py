@@ -17,10 +17,10 @@ import pathlib
 import sys
 from typing import TYPE_CHECKING, Any, Self, Unpack, assert_never
 
-from anyenv.download.base import DEFAULT_TTL, HttpResponse, open_download_target
-from anyenv.download.exceptions import RequestError, ResponseError, check_response
-from anyenv.download.http_types import SecretStr
-from anyenv.download.middleware import header_middlewares
+from anyenv.http.base import DEFAULT_TTL, HttpResponse, open_download_target
+from anyenv.http.exceptions import RequestError, ResponseError, check_response
+from anyenv.http.http_types import SecretStr
+from anyenv.http.middleware import header_middlewares
 
 
 if TYPE_CHECKING:
@@ -29,8 +29,8 @@ if TYPE_CHECKING:
 
     import httpx2 as httpx
 
-    from anyenv.download.base import Method, ProgressCallback, RequestOptions, StrPath
-    from anyenv.download.http_types import (
+    from anyenv.http.base import Method, ProgressCallback, RequestOptions, StrPath
+    from anyenv.http.http_types import (
         AuthType,
         CacheType,
         FilesType,
@@ -107,8 +107,8 @@ def create_client(
     Under Pyodide (``sys.platform == "emscripten"``) the client sends requests
     through the browser's ``fetch``.
     """
-    from anyenv.download.httpx_backend import js_transport
-    from anyenv.download.httpx_backend.module import get_httpx_module
+    from anyenv.http.httpx_backend import js_transport
+    from anyenv.http.httpx_backend.module import get_httpx_module
 
     httpx_mod = get_httpx_module()
     kwargs: dict[str, Any] = {
@@ -120,7 +120,7 @@ def create_client(
     if not cache.enabled:
         return httpx_mod.AsyncClient(**kwargs), httpx_mod
 
-    from anyenv.download.httpx_backend.cache import get_cache_client_class, get_storage
+    from anyenv.http.httpx_backend.cache import get_cache_client_class, get_storage
 
     storage = get_storage(cache.backend, cache.directory, cache.ttl)
     # Cached responses expire after the TTL, regardless of the server's

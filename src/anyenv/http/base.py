@@ -13,7 +13,7 @@ if TYPE_CHECKING:
 
     import httpx2 as httpx
 
-    from anyenv.download.http_types import AuthType, HeaderType, ParamsType, SecretStr
+    from anyenv.http.http_types import AuthType, HeaderType, ParamsType, SecretStr
 
 ProgressCallback = Callable[[int, int], Any]  # current, total -> Any
 Method = Literal["GET", "POST", "PUT", "DELETE", "PATCH", "HEAD"]

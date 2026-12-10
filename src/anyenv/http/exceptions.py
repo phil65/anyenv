@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 
 
 if TYPE_CHECKING:
-    from anyenv.download.base import HttpResponse
+    from anyenv.http.base import HttpResponse
 
 
 class HttpError(Exception):

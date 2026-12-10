@@ -1,6 +1,6 @@
-"""AnyEnv download backend implementations."""
+"""AnyEnv HTTP layer: sessions, request helpers, responses and the httpx backend."""
 
-from anyenv.download.middleware import (
+from anyenv.http.middleware import (
     HeaderMiddlewareRegistry,
     github_token_middleware,
     header_middlewares,

@@ -7,18 +7,18 @@ The ``*_sync`` helpers always use a client of their own.
 
 from typing import TYPE_CHECKING, Any, Unpack
 
-from anyenv.download.session import _UNSET, session_for, without_session
+from anyenv.http.session import _UNSET, session_for, without_session
 
 
 if TYPE_CHECKING:
-    from anyenv.download.base import (
+    from anyenv.http.base import (
         DataRetrievalOptions,
         HttpResponse,
         Method,
         ProgressCallback,
         StrPath,
     )
-    from anyenv.download.http_types import (
+    from anyenv.http.http_types import (
         AuthType,
         FilesType,
         HeaderType,
