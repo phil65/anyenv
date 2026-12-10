@@ -1,7 +1,8 @@
 """Base interface for TOML providers."""
 
 import abc
-from typing import TYPE_CHECKING, Any
+import sys
+from typing import TYPE_CHECKING, Any, cast
 
 from anyenv.parse_errors import ParseErrorInfo
 
@@ -9,6 +10,30 @@ from anyenv.parse_errors import ParseErrorInfo
 if TYPE_CHECKING:
     from io import TextIOWrapper
     from pathlib import Path
+
+    from upath import UPath
+
+
+class _NoUPath:
+    """Stands in for ``upath.UPath`` while upath isn't loaded: nothing is an instance."""
+
+
+def upath_class() -> type[UPath]:
+    """``upath.UPath`` if universal-pathlib is loaded, else a class without instances.
+
+    A UPath can only exist once ``upath`` is imported, so the providers don't import
+    universal-pathlib (and fsspec: about 190 modules) just to rule one out.
+    """
+    upath = sys.modules.get("upath")
+    # Typed as UPath: checking against the stand-in narrows nothing wrongly.
+    return upath.UPath if upath is not None else cast("type[UPath]", _NoUPath)
+
+
+def error_source_path(path: Path | UPath | None) -> str | Path | None:
+    """The ``source_path`` of a TomlLoadError: a UPath as its string (URL)."""
+    if isinstance(path, upath_class()):
+        return str(path)
+    return cast("Path | None", path)
 
 
 class TomlProviderBase(abc.ABC):

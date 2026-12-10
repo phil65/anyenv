@@ -6,6 +6,8 @@ options) and raise anyenv's own errors (``JsonLoadError`` & co.), never the back
 """
 
 import datetime as dt
+import subprocess
+import sys
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -208,3 +210,43 @@ def test_load_toml_with_return_type_and_auto_dump() -> None:
     if get_toml_provider() is get_toml_provider("tomllib"):
         pytest.skip("no TOML writer installed")
     assert load_toml(dump_toml(TOML_DATA)) == TOML_DATA
+
+
+@pytest.mark.parametrize("backend", TOML_BACKENDS)
+def test_toml_load_upath(backend: TomlBackend, tmp_path: Path) -> None:
+    """UPaths load (local and remote); a broken one names its URL in the error."""
+    from upath import UPath
+
+    provider = _toml_provider(backend)
+    local = UPath(tmp_path / "data.toml")
+    local.write_text(TOML_TEXT, encoding="utf-8")
+    assert provider.load_toml(local) == TOML_DATA
+    remote = UPath(f"memory://{tmp_path.name}/{backend}/bad.toml")
+    remote.write_text("a = \n", encoding="utf-8")
+    with pytest.raises(TomlLoadError) as exc_info:
+        provider.load_toml(remote)
+    assert exc_info.value.source_path == str(remote)
+
+
+def test_toml_tools_do_not_load_upath() -> None:
+    """Loading TOML from text doesn't import universal-pathlib (and fsspec)."""
+    code = (
+        "import sys\n"
+        "from anyenv.toml_tools import get_toml_provider\n"
+        "for backend in ('toml_rs', 'rtoml', 'tomllib'):\n"
+        "    try:\n"
+        "        provider = get_toml_provider(backend)\n"
+        "    except ImportError:\n"
+        "        continue\n"
+        "    assert provider.load_toml('a = 1') == {'a': 1}\n"
+        "    try:\n"
+        "        provider.load_toml('a = ')\n"
+        "    except Exception:\n"
+        "        pass\n"
+        "assert 'upath' not in sys.modules, 'upath loaded'\n"
+        "assert 'fsspec' not in sys.modules, 'fsspec loaded'\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=False
+    )
+    assert result.returncode == 0, result.stderr

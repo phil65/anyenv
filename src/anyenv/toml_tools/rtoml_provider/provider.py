@@ -3,11 +3,19 @@
 from io import TextIOWrapper
 from pathlib import Path
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from upath import UPath
+from anyenv.toml_tools.base import (
+    TomlDumpError,
+    TomlLoadError,
+    TomlProviderBase,
+    error_source_path,
+    upath_class,
+)
 
-from anyenv.toml_tools.base import TomlDumpError, TomlLoadError, TomlProviderBase
+
+if TYPE_CHECKING:
+    from upath import UPath
 
 
 def _extract_rtoml_error_info(exc: Exception) -> tuple[str, int | None, int | None]:
@@ -39,6 +47,7 @@ class RtomlProvider(TomlProviderBase):
     @staticmethod
     def load_toml(data: str | bytes | TextIOWrapper | Path | UPath) -> Any:
         """Load TOML using rtoml."""
+        upath_cls = upath_class()
         import rtoml
 
         try:
@@ -49,7 +58,7 @@ class RtomlProvider(TomlProviderBase):
                     source_path = data
                     source_content = data.read_text(encoding="utf-8")
                     return rtoml.load(data)
-                case UPath():
+                case upath_cls():
                     source_path = data
                     source_content = data.read_text("utf-8")
                     return rtoml.loads(source_content)
@@ -70,7 +79,7 @@ class RtomlProvider(TomlProviderBase):
                 f"Invalid TOML: {msg}",
                 line=line,
                 column=column,
-                source_path=str(source_path) if isinstance(source_path, UPath) else source_path,
+                source_path=error_source_path(source_path),
                 source_content=source_content,
             ) from exc
 

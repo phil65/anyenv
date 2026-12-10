@@ -2,11 +2,19 @@
 
 from io import BytesIO, TextIOWrapper
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from upath import UPath
+from anyenv.toml_tools.base import (
+    TomlDumpError,
+    TomlLoadError,
+    TomlProviderBase,
+    error_source_path,
+    upath_class,
+)
 
-from anyenv.toml_tools.base import TomlDumpError, TomlLoadError, TomlProviderBase
+
+if TYPE_CHECKING:
+    from upath import UPath
 
 
 class TomlRsProvider(TomlProviderBase):
@@ -15,13 +23,14 @@ class TomlRsProvider(TomlProviderBase):
     @staticmethod
     def load_toml(data: str | bytes | TextIOWrapper | Path | UPath) -> Any:
         """Load TOML using toml_rs."""
+        upath_cls = upath_class()
         import toml_rs
 
         try:
             source_content: str | None = None
             source_path: Path | UPath | None = None
             match data:
-                case Path() | UPath():
+                case Path() | upath_cls():
                     source_path = data
                     bytes_data = data.read_bytes()
                     source_content = bytes_data.decode(errors="replace")
@@ -42,13 +51,13 @@ class TomlRsProvider(TomlProviderBase):
                 f"Invalid TOML: {exc.msg}",
                 line=exc.lineno,
                 column=exc.colno,
-                source_path=str(source_path) if isinstance(source_path, UPath) else source_path,
+                source_path=error_source_path(source_path),
                 source_content=source_content,
             ) from exc
         except UnicodeDecodeError as exc:  # TOML is UTF-8
             raise TomlLoadError(  # noqa: TRY003
                 f"Invalid TOML: {exc}",
-                source_path=str(source_path) if isinstance(source_path, UPath) else source_path,
+                source_path=error_source_path(source_path),
                 source_content=source_content,
             ) from exc
 

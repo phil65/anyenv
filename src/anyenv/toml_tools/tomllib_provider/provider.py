@@ -3,11 +3,13 @@
 from io import BytesIO, TextIOWrapper
 from pathlib import Path
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from upath import UPath
+from anyenv.toml_tools.base import TomlDumpError, TomlLoadError, TomlProviderBase, upath_class
 
-from anyenv.toml_tools.base import TomlDumpError, TomlLoadError, TomlProviderBase
+
+if TYPE_CHECKING:
+    from upath import UPath
 
 
 def _extract_tomllib_error_info(
@@ -48,12 +50,13 @@ class TomlLibProvider(TomlProviderBase):
     @staticmethod
     def load_toml(data: str | bytes | TextIOWrapper | Path | UPath) -> Any:
         """Load TOML using tomllib."""
+        upath_cls = upath_class()
         import tomllib
 
         try:
             source_content: str | None = None
             match data:
-                case Path() | UPath():
+                case Path() | upath_cls():
                     content = data.read_bytes()
                     source_content = content.decode(errors="replace")
                     return tomllib.load(BytesIO(content))
@@ -70,7 +73,9 @@ class TomlLibProvider(TomlProviderBase):
         except (tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:  # TOML is UTF-8
             msg, line, column = _extract_tomllib_error_info(exc, source_content)
             source_path: str | Path | None = (
-                str(data) if isinstance(data, UPath) else (data if isinstance(data, Path) else None)
+                str(data)
+                if isinstance(data, upath_cls)
+                else (data if isinstance(data, Path) else None)
             )
             raise TomlLoadError(  # noqa: TRY003
                 f"Invalid TOML: {msg}",
