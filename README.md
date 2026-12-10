@@ -26,7 +26,12 @@
 
 ## Overview
 
-AnyEnv provides a unified interface for executing code across different environments - local, subprocess, Docker containers, remote sandboxes, and more. Choose the right execution environment for your needs without changing your code.
+AnyEnv is a compatibility layer for basic operations that works the same in CPython,
+Pyodide and Python pre-releases: HTTP requests and downloads, JSON and TOML with the best
+installed backend, running async code from sync code and back, threads, processes,
+package installation and shell commands for the platform at hand.
+
+`import anyenv` is cheap: the package loads each helper on first use.
 
 ## Getting Started
 
@@ -157,17 +162,10 @@ Programmatically install Python packages across environments:
 ```python
 from anyenv import install, install_sync
 
-# Install packages asynchronously
-await install("requests")
-await install(["numpy", "pandas"])
-await install("package>=1.0.0")
-
-# Synchronous installation
-install_sync("matplotlib")
-install_sync(["scipy", "sklearn"])
-
-# Install with specific options
-await install("package", upgrade=True, user=True)
+await install("requests")  # pip in CPython, micropip in Pyodide
+await install("requests", version="2.32.0")
+await install("requests", upgrade=True)
+install_sync("matplotlib")  # synchronous version
 ```
 
 ## Async Utilities
@@ -175,23 +173,19 @@ await install("package", upgrade=True, user=True)
 Utilities for running async/sync code and managing concurrency:
 
 ```python
-from anyenv import run_sync, run_sync_in_thread, gather, call_and_gather
+from anyenv import call_and_gather, gather, run_in_thread, run_sync
 
-# Run async function from sync context
+# Run a coroutine from sync code (from inside a running loop: in a new thread)
 result = run_sync(async_function())
 
-# Run sync function in thread from async context
-result = await run_sync_in_thread(sync_function, arg1, arg2)
+# Run a blocking function in a worker thread from async code
+result = await run_in_thread(sync_function, arg1, arg2)
 
-# Enhanced gather with better error handling
-results = await gather(async_func1(), async_func2(), async_func3(), return_exceptions=True)
+# Like asyncio.gather: the first failure is raised as itself, not as an ExceptionGroup
+results = await gather(async_func1(), async_func2(), return_exceptions=True)
 
-# Call function and gather results
-func_results = await call_and_gather(
-    my_function,
-    [arg1, arg2, arg3],  # Arguments to call function with
-    max_workers=5,
-)
+# Call several async callables with the same (or per-callable) arguments
+results = await call_and_gather([handler1, handler2], args=(event,), limit=5)
 ```
 
 ## Threading and Concurrency
@@ -201,22 +195,25 @@ Manage concurrent operations with ThreadGroup and spawners:
 ```python
 from anyenv import ThreadGroup, function_spawner, method_spawner
 
-# ThreadGroup for managing multiple concurrent operations
-async with ThreadGroup() as group:
-    # Add functions to run concurrently
+# Run functions in threads; leaving the block waits for all of them
+async with ThreadGroup(max_workers=4) as group:  # also `with ThreadGroup() ...`
     group.spawn(some_function, arg1, arg2)
     group.spawn(another_function, arg3)
+print(group.results)  # in spawn order
 
-    # Wait for all to complete
-    results = await group.gather()
 
-# Function spawner for reusable concurrent execution
-spawner = function_spawner(my_function, max_workers=10)
-results = await spawner([arg1, arg2, arg3, arg4])
+# Decorators: an async function that can also run synchronously or in the background
+@function_spawner
+async def fetch(url: str) -> str: ...
 
-# Method spawner for object methods
-obj_spawner = method_spawner(my_object.method, max_workers=5)
-results = await obj_spawner([data1, data2, data3])
+
+text = fetch.sync("https://example.com")  # from sync code
+task = fetch.submit("https://example.com")  # in a running loop: fire and forget
+
+
+class Client:
+    @method_spawner
+    async def load(self, key: str) -> bytes: ...
 ```
 
 ## Testing Utilities
@@ -224,10 +221,12 @@ results = await obj_spawner([data1, data2, data3])
 Tools for testing and development:
 
 ```python
+import my_module
+
 from anyenv import open_in_playground
 
-# Open interactive playground for testing (where supported)
-await open_in_playground(locals())
+# A link to the Pydantic playground with the module's source (opens a browser)
+url = open_in_playground(my_module, dependencies=["anyenv"], open_browser=False)
 ```
 
 ## Environment Compatibility

@@ -15,6 +15,24 @@ uv run mknodes build          # docs (README + auto-generated pages)
 uv build
 ```
 
+The pre-commit hooks run ruff, ty and the commit-message check; the tests run in the
+pre-push hook (`prek install` sets up both).
+
+## Package `__init__`: lazy exports
+
+`anyenv/__init__.py` loads nothing eagerly: `anyenv._lazy.lazy_exports` gives it a module
+`__getattr__` that imports a name's source module on first access (works on 3.14; no
+`__lazy_modules__` needed). Many repos import anyenv, so keep `import anyenv` and
+`import anyenv.json_tools` light.
+
+- A new top-level export goes in three places: the `if TYPE_CHECKING:` imports, the
+  `lazy_exports` table and `__all__`. `tests/test_lazy_imports.py` checks that they agree,
+  that every name in `tests/public_api_snapshot.json` (the public names of the eager
+  3.1.1 `__init__`) still resolves, and the import footprint of `import anyenv`.
+- `anyenv.download` is both a subpackage and the `download()` function: the `__init__`
+  loads the subpackage early and drops its binding, so the name stays the function.
+- Submodules must import standalone (no reliance on an import order): tested too.
+
 ## HTTP layer (`src/anyenv/download/`)
 
 - One stack: httpx2 (preferred) or legacy httpx (`httpx_backend/module.py` picks the
