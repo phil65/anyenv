@@ -135,6 +135,12 @@ except ResponseError as e:  # 4xx / 5xx; e.response has the body
     print(f"Server error {e.status_code}: {e.response.text}")
 ```
 
+### Migrating from 3.x
+
+anyenv 4.0 moves the HTTP layer from `anyenv.download` to `anyenv.http` (for example
+`anyenv.http.session`, `anyenv.http.http_types`). The top-level names (`anyenv.download()`,
+`anyenv.HttpSession`, ...) are unchanged; only deep imports need the new path.
+
 ### Migrating from 2.x
 
 anyenv 3.0 has one HTTP stack (httpx) and synchronous response accessors:
