@@ -47,6 +47,7 @@ orjson = ["orjson>=3.13.0"]
 pytomlpp = ["pytomlpp; python_version < '3.14'"]
 rtoml = ["rtoml>=0.14.0"]
 toml-rs = ["toml-rs>=0.4.4"]
+yaml = ["pyyaml>=6.0.3"]
 
 [dependency-groups]
 dev = [

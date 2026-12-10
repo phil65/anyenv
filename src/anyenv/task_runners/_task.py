@@ -39,8 +39,16 @@ class TaskfileRunner(TaskRunner):
         return self._parse_taskfile(content)
 
     def _parse_taskfile(self, content: str) -> list[TaskInfo]:
-        """Parse Taskfile YAML content to extract tasks."""
-        import yaml
+        """Parse Taskfile YAML content to extract tasks.
+
+        Raises:
+            ImportError: If PyYAML is not installed (the ``anyenv[yaml]`` extra).
+        """
+        try:
+            import yaml
+        except ImportError as e:
+            msg = "Reading a Taskfile needs PyYAML. Install `anyenv[yaml]`."
+            raise ImportError(msg) from e
 
         try:
             data = yaml.safe_load(content)
