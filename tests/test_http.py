@@ -592,7 +592,15 @@ class _FakeHeaders:
 @pytest.fixture
 def fake_pyodide(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict[str, Any]]]:
     """Pretend to run under Pyodide 314.x, with a `js.fetch` that records its calls."""
+    import importlib.util
     import types
+
+    # Import the httpx flavours before faking the platform: on emscripten, httpx2 imports
+    # its own fetch transport (httpx2-jsfetch, not installed here). Otherwise the test
+    # only passed when an earlier test had imported httpx2 in the same process.
+    for name in ("httpx2", "httpx"):
+        if importlib.util.find_spec(name) is not None:
+            importlib.import_module(name)
 
     calls: list[tuple[str, dict[str, Any]]] = []
 
