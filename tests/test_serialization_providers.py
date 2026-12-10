@@ -35,7 +35,7 @@ if TYPE_CHECKING:
 
 JSON_BACKENDS: list[JsonBackend] = ["orjson", "pydantic", "msgspec", "stdlib"]
 TOML_BACKENDS: list[TomlBackend] = ["toml_rs", "rtoml", "tomllib"]
-TOML_WRITERS: list[TomlBackend] = ["toml_rs", "rtoml"]
+TOML_WRITERS: list[TomlBackend] = ["toml_rs", "rtoml", "tomllib"]  # tomllib: tomli-w
 DATA = {"b": 1, "a": [1, 2.5, None, True, "ü"], "nested": {"z": {}, "y": []}}
 
 
@@ -198,18 +198,34 @@ def test_toml_unserializable_raises_toml_dump_error(backend: TomlBackend) -> Non
         _toml_provider(backend).dump_toml({"a": object()})
 
 
-def test_tomllib_cannot_write() -> None:
-    """The stdlib fallback can only read."""
-    with pytest.raises(TomlDumpError, match="read-only"):
-        get_toml_provider("tomllib").dump_toml({"a": 1})
+@pytest.mark.parametrize("data", [{1: "int key"}, [1, 2], "text"])
+def test_tomli_w_invalid_documents_raise_toml_dump_error(data: object) -> None:
+    """The tomllib backend's writer (tomli-w) raises TomlDumpError, not its own errors."""
+    with pytest.raises(TomlDumpError):
+        get_toml_provider("tomllib").dump_toml(data)
 
 
 def test_load_toml_with_return_type_and_auto_dump() -> None:
     """`return_type` validates; the auto backend round-trips."""
     assert load_toml(TOML_TEXT, return_type=dict) == TOML_DATA
-    if get_toml_provider() is get_toml_provider("tomllib"):
-        pytest.skip("no TOML writer installed")
     assert load_toml(dump_toml(TOML_DATA)) == TOML_DATA
+
+
+def test_plain_install_writes_toml() -> None:
+    """Without toml-rs, rtoml and pytomlpp, ``dump_toml`` writes through tomli-w."""
+    code = (
+        "import sys\n"
+        "for name in ('toml_rs', 'rtoml', 'pytomlpp'):\n"
+        "    sys.modules[name] = None  # not installed\n"
+        "from anyenv.toml_tools import dump_toml, get_toml_provider, load_toml\n"
+        "from anyenv.toml_tools.tomllib_provider import TomlLibProvider\n"
+        "assert get_toml_provider() is TomlLibProvider, get_toml_provider()\n"
+        "assert load_toml(dump_toml({'a': {'b': [1, 2]}})) == {'a': {'b': [1, 2]}}\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=False
+    )
+    assert result.returncode == 0, result.stderr
 
 
 @pytest.mark.parametrize("backend", TOML_BACKENDS)

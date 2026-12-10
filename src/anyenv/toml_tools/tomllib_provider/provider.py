@@ -1,5 +1,6 @@
-"""TOMLLIB provider implementation."""
+"""tomllib provider: the stdlib reads, tomli-w writes."""
 
+from collections.abc import Mapping
 from io import BytesIO, TextIOWrapper
 from pathlib import Path
 import re
@@ -45,7 +46,7 @@ def _extract_tomllib_error_info(
 
 
 class TomlLibProvider(TomlProviderBase):
-    """TOMLLIB implementation of the TOML provider interface."""
+    """TOML provider for a plain install: stdlib ``tomllib`` reads, ``tomli-w`` writes."""
 
     @staticmethod
     def load_toml(data: str | bytes | TextIOWrapper | Path | UPath) -> Any:
@@ -87,8 +88,17 @@ class TomlLibProvider(TomlProviderBase):
 
     @staticmethod
     def dump_toml(data: Any, *, pretty: bool = False) -> str:
-        """Dump data to TOML string using tomllib."""
-        # tomllib is read-only, so we need to fallback to another library
-        # or raise an error
-        msg = "tomllib does not support writing TOML files (read-only library)"
-        raise TomlDumpError(msg)
+        """Dump data to a TOML string using tomli-w (tomllib only reads).
+
+        tomli-w has a single output style, so ``pretty`` changes nothing.
+        """
+        import tomli_w
+
+        if not isinstance(data, Mapping):  # tomli-w fails on these with an AttributeError
+            msg = f"Cannot serialize to TOML: a document is a table, not {type(data).__name__}"
+            raise TomlDumpError(msg)
+        try:
+            return tomli_w.dumps(data)
+        except (TypeError, ValueError) as exc:
+            error_msg = f"Cannot serialize to TOML: {exc}"
+            raise TomlDumpError(error_msg) from exc
