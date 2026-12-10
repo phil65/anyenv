@@ -22,8 +22,8 @@ class StdLibProvider(JsonProviderBase):
                     data = data.read()
                     source_content = data
                 case bytes():
+                    source_content = data.decode(errors="replace")
                     data = data.decode()
-                    source_content = data
                 case str():
                     source_content = data
             return json.loads(data)
@@ -33,6 +33,10 @@ class StdLibProvider(JsonProviderBase):
                 line=exc.lineno,
                 column=exc.colno,
                 source_content=source_content,
+            ) from exc
+        except UnicodeDecodeError as exc:  # JSON text is UTF-8
+            raise JsonLoadError(  # noqa: TRY003
+                f"Invalid JSON: {exc}", source_content=source_content
             ) from exc
 
     @staticmethod

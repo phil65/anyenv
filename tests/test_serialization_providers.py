@@ -1,0 +1,210 @@
+"""JSON and TOML providers: the same contract for every backend.
+
+``load_json`` / ``dump_json`` / ``load_toml`` / ``dump_toml`` pick the best installed
+backend; the fallbacks must behave like the default one where it matters (round trips,
+options) and raise anyenv's own errors (``JsonLoadError`` & co.), never the backend's.
+"""
+
+import datetime as dt
+from typing import TYPE_CHECKING, Any
+
+import pytest
+
+from anyenv import (
+    JsonDumpError,
+    JsonLoadError,
+    TomlDumpError,
+    TomlLoadError,
+    dump_json,
+    dump_toml,
+    load_json,
+    load_toml,
+)
+from anyenv.json_tools import get_json_provider
+from anyenv.toml_tools import get_toml_provider
+
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from anyenv.json_tools import BackendType as JsonBackend
+    from anyenv.toml_tools import BackendType as TomlBackend
+
+
+JSON_BACKENDS: list[JsonBackend] = ["orjson", "pydantic", "msgspec", "stdlib"]
+TOML_BACKENDS: list[TomlBackend] = ["toml_rs", "rtoml", "tomllib"]
+TOML_WRITERS: list[TomlBackend] = ["toml_rs", "rtoml"]
+DATA = {"b": 1, "a": [1, 2.5, None, True, "ü"], "nested": {"z": {}, "y": []}}
+
+
+def _json_provider(backend: JsonBackend) -> Any:
+    try:
+        return get_json_provider(backend)
+    except ImportError:
+        pytest.skip(f"{backend} not installed")
+
+
+def _toml_provider(backend: TomlBackend) -> Any:
+    try:
+        return get_toml_provider(backend)
+    except ImportError:
+        pytest.skip(f"{backend} not installed")
+
+
+@pytest.mark.parametrize("backend", JSON_BACKENDS)
+def test_json_round_trip(backend: JsonBackend) -> None:
+    """Dumped data loads back unchanged, compact and indented, from str and bytes."""
+    provider = _json_provider(backend)
+    for indent in (False, True):
+        text = provider.dump_json(DATA, indent=indent)
+        assert provider.load_json(text) == DATA
+        assert provider.load_json(text.encode()) == DATA
+        assert load_json(text, backend=backend) == DATA
+
+
+@pytest.mark.parametrize("backend", JSON_BACKENDS)
+def test_json_load_from_text_file(backend: JsonBackend, tmp_path: Path) -> None:
+    """An open text file is read and parsed."""
+    path = tmp_path / "data.json"
+    path.write_text('{"a": [1, 2]}', encoding="utf-8")
+    with path.open(encoding="utf-8") as f:
+        assert _json_provider(backend).load_json(f) == {"a": [1, 2]}
+
+
+@pytest.mark.parametrize("backend", JSON_BACKENDS)
+def test_json_indent_and_sort_keys(backend: JsonBackend) -> None:
+    """`indent` gives two-space indentation, `sort_keys` sorts nested keys."""
+    provider = _json_provider(backend)
+    text = provider.dump_json({"b": 1, "a": {"d": 1, "c": 2}}, indent=True, sort_keys=True)
+    assert text == '{\n  "a": {\n    "c": 2,\n    "d": 1\n  },\n  "b": 1\n}'
+    assert "\n" not in provider.dump_json({"b": 1, "a": 2})
+
+
+@pytest.mark.parametrize("backend", JSON_BACKENDS)
+def test_json_naive_utc(backend: JsonBackend) -> None:
+    """`naive_utc` writes a naive datetime as UTC."""
+    text = _json_provider(backend).dump_json(
+        {"t": dt.datetime(2024, 1, 2, 3, 4, 5)},
+        naive_utc=True,
+    )
+    parsed = load_json(text)["t"]
+    assert dt.datetime.fromisoformat(parsed) == dt.datetime(2024, 1, 2, 3, 4, 5, tzinfo=dt.UTC)
+
+
+@pytest.mark.parametrize("backend", JSON_BACKENDS)
+@pytest.mark.parametrize("text", ['{"a": ', "", "[1,]", '{"a" 1}'])
+def test_json_invalid_input_raises_json_load_error(backend: JsonBackend, text: str) -> None:
+    """Malformed JSON raises JsonLoadError carrying the source."""
+    provider = _json_provider(backend)
+    with pytest.raises(JsonLoadError) as exc_info:
+        provider.load_json(text)
+    assert exc_info.value.source_content == text
+    assert str(exc_info.value).startswith("Invalid JSON")
+
+
+@pytest.mark.parametrize("backend", JSON_BACKENDS)
+def test_json_invalid_utf8_raises_json_load_error(backend: JsonBackend) -> None:
+    """Undecodable bytes are invalid JSON like any other, for every backend."""
+    with pytest.raises(JsonLoadError):
+        _json_provider(backend).load_json(b'{"a": "\xff"}')
+
+
+@pytest.mark.parametrize("backend", JSON_BACKENDS)
+def test_json_unserializable_raises_json_dump_error(backend: JsonBackend) -> None:
+    """An object no backend can serialize raises JsonDumpError."""
+    with pytest.raises(JsonDumpError):
+        _json_provider(backend).dump_json({"a": object()})
+
+
+@pytest.mark.parametrize("backend", ["pydantic", "msgspec", "stdlib"])
+def test_json_rejected_naive_datetime_raises_json_dump_error(backend: JsonBackend) -> None:
+    """The backends that refuse naive datetimes (without naive_utc) say so as JsonDumpError."""
+    with pytest.raises(JsonDumpError, match="Naive datetime"):
+        _json_provider(backend).dump_json({"t": dt.datetime(2024, 1, 2)})
+
+
+def test_json_unknown_backend() -> None:
+    """An unknown backend name is a ValueError."""
+    with pytest.raises(ValueError, match="Unknown backend"):
+        get_json_provider("nope")  # type: ignore[arg-type]
+
+
+def test_load_json_validates_return_type() -> None:
+    """`return_type` validates the parsed data."""
+    assert load_json("[1, 2]", return_type=list) == [1, 2]
+    with pytest.raises(TypeError):
+        load_json('{"a": 1}', return_type=list)
+
+
+def test_dump_json_auto_backend() -> None:
+    """The auto-selected backend round-trips."""
+    assert load_json(dump_json(DATA, sort_keys=True)) == DATA
+
+
+TOML_TEXT = 'title = "x"\n\n[owner]\nname = "ü"\nnums = [1, 2]\n'
+TOML_DATA = {"title": "x", "owner": {"name": "ü", "nums": [1, 2]}}
+
+
+@pytest.mark.parametrize("backend", TOML_BACKENDS)
+def test_toml_load_sources(backend: TomlBackend, tmp_path: Path) -> None:
+    """str, bytes, a path and an open text file all load."""
+    provider = _toml_provider(backend)
+    path = tmp_path / "data.toml"
+    path.write_text(TOML_TEXT, encoding="utf-8")
+    assert provider.load_toml(TOML_TEXT) == TOML_DATA
+    assert provider.load_toml(TOML_TEXT.encode()) == TOML_DATA
+    assert provider.load_toml(path) == TOML_DATA
+    with path.open(encoding="utf-8") as f:
+        assert provider.load_toml(f) == TOML_DATA
+
+
+@pytest.mark.parametrize("backend", TOML_BACKENDS)
+def test_toml_invalid_input_raises_toml_load_error(backend: TomlBackend, tmp_path: Path) -> None:
+    """Malformed TOML raises TomlLoadError with line, source and path."""
+    provider = _toml_provider(backend)
+    with pytest.raises(TomlLoadError) as exc_info:
+        provider.load_toml("a = 1\na = 2")
+    assert exc_info.value.line == 2  # noqa: PLR2004
+    assert exc_info.value.source_content == "a = 1\na = 2"
+    path = tmp_path / "bad.toml"
+    path.write_text("a = \n", encoding="utf-8")
+    with pytest.raises(TomlLoadError) as exc_info:
+        provider.load_toml(path)
+    assert exc_info.value.source_path == path
+    assert exc_info.value.line == 1
+
+
+@pytest.mark.parametrize("backend", TOML_BACKENDS)
+def test_toml_invalid_utf8_raises_toml_load_error(backend: TomlBackend) -> None:
+    """TOML must be UTF-8: undecodable bytes are a TomlLoadError, for every backend."""
+    with pytest.raises(TomlLoadError):
+        _toml_provider(backend).load_toml(b'a = "\xff"')
+
+
+@pytest.mark.parametrize("backend", TOML_WRITERS)
+def test_toml_round_trip(backend: TomlBackend) -> None:
+    """Dumped data loads back unchanged, plain and pretty."""
+    provider = _toml_provider(backend)
+    for pretty in (False, True):
+        assert provider.load_toml(provider.dump_toml(TOML_DATA, pretty=pretty)) == TOML_DATA
+
+
+@pytest.mark.parametrize("backend", TOML_WRITERS)
+def test_toml_unserializable_raises_toml_dump_error(backend: TomlBackend) -> None:
+    """An object TOML can't hold raises TomlDumpError."""
+    with pytest.raises(TomlDumpError):
+        _toml_provider(backend).dump_toml({"a": object()})
+
+
+def test_tomllib_cannot_write() -> None:
+    """The stdlib fallback can only read."""
+    with pytest.raises(TomlDumpError, match="read-only"):
+        get_toml_provider("tomllib").dump_toml({"a": 1})
+
+
+def test_load_toml_with_return_type_and_auto_dump() -> None:
+    """`return_type` validates; the auto backend round-trips."""
+    assert load_toml(TOML_TEXT, return_type=dict) == TOML_DATA
+    if get_toml_provider() is get_toml_provider("tomllib"):
+        pytest.skip("no TOML writer installed")
+    assert load_toml(dump_toml(TOML_DATA)) == TOML_DATA
