@@ -85,6 +85,12 @@ class _Handler(BaseHTTPRequestHandler):
                 self.send_header("Location", "/json")
                 self.send_header("Content-Length", "0")
                 self.end_headers()
+            case "/redirect-to":
+                # Location from the query: /redirect-to?<absolute url>
+                self.send_response(302)
+                self.send_header("Location", self.path.split("?", 1)[1])
+                self.send_header("Content-Length", "0")
+                self.end_headers()
             case "/hang":
                 # Accepts the request and never answers until teardown.
                 self.server.release_hang.wait(timeout=10.0)
@@ -472,6 +478,42 @@ async def test_session_base_url_and_headers(server: _Server, server_url: str) ->
         other = server_url.replace("127.0.0.1", "localhost")
         sent = await anyenv.get_json(f"{other}/headers")
         assert "X-Token" not in sent
+
+
+async def test_redirect_to_other_origin_drops_bound_headers(
+    server_url: str, httpx_flavour: str
+) -> None:
+    """A redirect to another origin carries neither the base_url's headers nor the api key."""
+    other = server_url.replace("127.0.0.1", "localhost")
+    to_other = f"/redirect-to?{other}/headers"
+    async with anyenv.http_session(base_url=server_url, headers={"X-Token": "secret"}) as s:
+        sent = await s.get_json(to_other, headers={"X-Mine": "1"})
+        assert "X-Token" not in sent
+        assert sent["X-Mine"] == "1"  # the caller's own headers: as httpx does
+        sent = await s.get_json(to_other, api_key="key", auth_type="header")
+        assert "X-API-Key" not in sent
+        assert "X-Token" not in sent
+        # A redirect within the origin keeps them.
+        sent = await s.get_json(
+            f"/redirect-to?{server_url}/headers", api_key="key", auth_type="header"
+        )
+        assert sent["X-Token"] == "secret"
+        assert sent["X-API-Key"] == "key"
+    sent = await anyenv.get_json(
+        f"{server_url}{to_other}", api_key="key", auth_type="header", auth_header_name="X-Key"
+    )
+    assert "X-Key" not in sent
+
+
+async def test_download_redirect_to_other_origin_drops_bound_headers(
+    server_url: str, tmp_path: Path
+) -> None:
+    """Downloads follow the same rule."""
+    other = server_url.replace("127.0.0.1", "localhost")
+    target = tmp_path / "headers.json"
+    async with anyenv.http_session(base_url=server_url, headers={"X-Token": "secret"}) as s:
+        await s.download(f"/redirect-to?{other}/headers", target)
+    assert "X-Token" not in json.loads(target.read_text())
 
 
 async def test_session_headers_without_base_url_go_everywhere(server_url: str) -> None:

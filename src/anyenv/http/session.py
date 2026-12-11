@@ -45,6 +45,8 @@ DEFAULT_TIMEOUT: float = 30.0
 """Default per-operation HTTP timeout in seconds (connect is capped at 10 s)."""
 
 _DEFAULT_CONNECT_TIMEOUT: float = 10.0
+_DEFAULT_API_KEY_HEADER = "X-API-Key"
+"""Header of an ``auth_type="header"`` API key without ``auth_header_name``."""
 _UNSET: Any = object()
 
 _current_session: ContextVar[HttpSession | None] = ContextVar("anyenv_http_session", default=None)
@@ -91,6 +93,31 @@ def _is_absolute(url: str) -> bool:
     return "://" in url.split("?", 1)[0]
 
 
+# Request extension: (origin, header names) of headers that must not leave that origin.
+_ORIGIN_BOUND = "anyenv_origin_bound_headers"
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def _origin(url: Any) -> tuple[str, str, int | None]:
+    """Scheme, host and effective port of an httpx URL."""
+    return url.scheme, url.host, url.port or _DEFAULT_PORTS.get(url.scheme)
+
+
+async def _drop_bound_headers_off_origin(request: Any) -> None:
+    """Request hook: a redirect to another origin drops the headers bound to the first one.
+
+    httpx itself only drops ``Authorization`` on such a redirect; the headers of a
+    session's ``base_url`` and an ``auth_type="header"`` API key would go along too.
+    """
+    bound = request.extensions.get(_ORIGIN_BOUND)
+    if bound is None:
+        return
+    origin, names = bound
+    if _origin(request.url) != origin:
+        for name in names:
+            request.headers.pop(name, None)
+
+
 def _resolve_timeout(httpx_mod: ModuleType, timeout: float | None) -> Any:
     if timeout is _UNSET:
         return httpx_mod.Timeout(
@@ -114,6 +141,7 @@ def create_client(
     kwargs: dict[str, Any] = {
         "follow_redirects": True,
         "timeout": _resolve_timeout(httpx_mod, timeout),
+        "event_hooks": {"request": [_drop_bound_headers_off_origin]},
     }
     if sys.platform == "emscripten":
         kwargs["transport"] = js_transport.get_js_transport_class(httpx_mod.__name__)()
@@ -154,7 +182,7 @@ def apply_auth(
             encoded = base64.b64encode(f"{auth_username}:{key}".encode()).decode()
             headers["Authorization"] = f"Basic {encoded}"
         case "header":
-            headers[auth_header_name or "X-API-Key"] = key
+            headers[auth_header_name or _DEFAULT_API_KEY_HEADER] = key
         case "query":
             params = {**(params or {}), "api_key": key}
         case _ as unreachable:
@@ -251,6 +279,17 @@ class HttpSession:
         own = self.headers if self._under_base_url(url) else {}
         return header_middlewares.apply(url, {**own, **(headers or {})})
 
+    def _origin_bound(self, url: str, *extra: str) -> dict[str, Any]:
+        """Request extensions that keep the base_url's headers (and ``extra``) on url's origin.
+
+        Without a ``base_url`` the session's headers go everywhere, so only ``extra``
+        (an API key header) is bound.
+        """
+        names = {*(self.headers if self.base_url is not None else ()), *extra}
+        if not names:
+            return {}
+        return {_ORIGIN_BOUND: (_origin(self._httpx.URL(url)), frozenset(names))}
+
     async def request(
         self,
         method: Method,
@@ -279,6 +318,13 @@ class HttpSession:
         extra: dict[str, Any] = {}
         if "timeout" in options and options["timeout"] is not _UNSET:
             extra["timeout"] = options["timeout"]
+        api_key_header = (
+            [options.get("auth_header_name") or _DEFAULT_API_KEY_HEADER]
+            if options.get("api_key") is not None and options.get("auth_type") == "header"
+            else []
+        )
+        if bound := self._origin_bound(url, *api_key_header):
+            extra["extensions"] = bound
         try:
             response = await self._client.request(
                 method,
@@ -362,6 +408,8 @@ class HttpSession:
         """
         url = self.resolve(url)
         extra: dict[str, Any] = {} if timeout is _UNSET else {"timeout": timeout}
+        if bound := self._origin_bound(url):
+            extra["extensions"] = bound
         try:
             async with self._client.stream(
                 "GET", url, headers=self._headers_for(url, headers), **extra
