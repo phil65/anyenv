@@ -2,6 +2,7 @@
 
 import os
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
 
 
 if TYPE_CHECKING:
@@ -12,11 +13,16 @@ if TYPE_CHECKING:
 type HeaderMiddleware = Callable[[str, HeaderType], HeaderType]
 
 
+GITHUB_TOKEN_HOSTS = frozenset({"github.com", "api.github.com"})
+"""Hosts that get the GitHub token (over https only)."""
+
+
 def github_token_middleware(url: str, headers: HeaderType) -> HeaderType:
     """Inject GitHub API token from environment if available.
 
-    Checks GH_TOKEN first, then GITHUB_TOKEN. Only injects for github.com
-    and api.github.com domains if no Authorization header is already set.
+    Checks GH_TOKEN first, then GITHUB_TOKEN. Only injects for https URLs whose host
+    is github.com or api.github.com, and only if no Authorization header (in any
+    capitalisation) is set already.
 
     Args:
         url: The request URL
@@ -25,11 +31,13 @@ def github_token_middleware(url: str, headers: HeaderType) -> HeaderType:
     Returns:
         Modified headers with Authorization if applicable.
     """
-    if "Authorization" in headers:
+    if any(name.lower() == "authorization" for name in headers):
         return headers
 
-    # Only inject for GitHub domains
-    if not any(domain in url for domain in ("github.com", "api.github.com")):
+    # The URL's host, not a substring: "https://evil.example/?github.com" must not
+    # get the token.
+    parts = urlsplit(url)
+    if parts.scheme.lower() != "https" or parts.hostname not in GITHUB_TOKEN_HOSTS:
         return headers
 
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")

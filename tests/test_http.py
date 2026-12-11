@@ -393,6 +393,51 @@ def test_sync_helpers_apply_header_middlewares(
         header_middlewares.remove(middleware)
 
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://github.com/phil65/anyenv",
+        "https://api.github.com/repos/phil65/anyenv",
+        "https://API.GitHub.com:443/repos",
+    ],
+)
+def test_github_token_goes_to_github(url: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """GH_TOKEN goes to github.com and api.github.com over https."""
+    from anyenv.http.middleware import github_token_middleware
+
+    monkeypatch.setenv("GH_TOKEN", "secret")
+    assert github_token_middleware(url, {}) == {"Authorization": "Bearer secret"}
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://evil.example/?next=github.com",
+        "https://evil.example/github.com/x",
+        "https://github.com.evil.example/",
+        "https://notgithub.com/",
+        "https://github.com@evil.example/",
+        "http://api.github.com/repos",  # cleartext
+        "/relative/github.com",
+    ],
+)
+def test_github_token_stays_off_other_hosts(url: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A URL that merely mentions github.com doesn't get GH_TOKEN (was a substring match)."""
+    from anyenv.http.middleware import github_token_middleware
+
+    monkeypatch.setenv("GH_TOKEN", "secret")
+    assert github_token_middleware(url, {}) == {}
+
+
+def test_github_token_keeps_an_authorization_in_any_case(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A caller's own authorization header (any capitalisation) is not doubled."""
+    from anyenv.http.middleware import github_token_middleware
+
+    monkeypatch.setenv("GH_TOKEN", "secret")
+    headers = {"authorization": "token mine"}
+    assert github_token_middleware("https://api.github.com/user", headers) == headers
+
+
 # Sessions
 
 
