@@ -93,7 +93,7 @@ jobs:
           python-version: ${{ matrix.python_version }}
 
       - name: Install dependencies (uv sync)
-        # Project-specific (anyenv): orjson refuses free-threaded builds; the other extras work
+        # Project-specific (anyenv): the orjson extra (meteorjson) has no free-threaded build
         run: uv sync --all-extras --no-group docs${{ endsWith(matrix.python_version, 't') && ' --no-extra orjson' || '' }}
 
       - name: Run tests

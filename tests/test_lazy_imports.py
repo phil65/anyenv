@@ -213,7 +213,7 @@ _OPTIONAL = {
     "anyenv.http.httpx_backend.js_transport": "pyodide",
     "anyenv.package_install.micropip_install": "pyodide",
     "anyenv.json_tools.msgspec_provider.provider": "msgspec",
-    "anyenv.json_tools.orjson_provider.provider": "orjson",
+    "anyenv.json_tools.orjson_provider.provider": "meteorjson",
     "anyenv.json_tools.pydantic_provider.provider": "pydantic_core",
     "anyenv.toml_tools.pytomlpp_provider.provider": "pytomlpp",
     "anyenv.toml_tools.rtoml_provider.provider": "rtoml",

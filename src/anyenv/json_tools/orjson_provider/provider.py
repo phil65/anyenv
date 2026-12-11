@@ -1,4 +1,8 @@
-"""OrJSON provider implementation."""
+"""orjson-API provider, backed by meteorjson.
+
+meteorjson is Trail of Bits' fork of orjson 3.13 with the fixes for orjson's unpatched
+vulnerabilities (same API). The original orjson is never imported.
+"""
 
 from io import TextIOWrapper
 from typing import Any
@@ -7,12 +11,12 @@ from anyenv.json_tools.base import JsonDumpError, JsonLoadError, JsonProviderBas
 
 
 class OrJsonProvider(JsonProviderBase):
-    """OrJSON implementation of the JSON provider interface."""
+    """orjson-API implementation of the JSON provider interface (meteorjson)."""
 
     @staticmethod
     def load_json(data: str | bytes | TextIOWrapper) -> Any:
-        """Load JSON using orjson."""
-        import orjson
+        """Load JSON using meteorjson."""
+        import meteorjson
 
         try:
             source_content: str | None = None
@@ -25,8 +29,8 @@ class OrJsonProvider(JsonProviderBase):
                     data = data.encode()
                 case bytes():
                     source_content = data.decode(errors="replace")
-            return orjson.loads(data)
-        except orjson.JSONDecodeError as exc:
+            return meteorjson.loads(data)
+        except meteorjson.JSONDecodeError as exc:
             raise JsonLoadError(  # noqa: TRY003
                 f"Invalid JSON: {exc.msg}",
                 line=exc.lineno,
@@ -42,20 +46,20 @@ class OrJsonProvider(JsonProviderBase):
         serialize_numpy: bool = False,
         sort_keys: bool = False,
     ) -> str:
-        """Dump data to JSON string using orjson."""
-        import orjson
+        """Dump data to JSON string using meteorjson."""
+        import meteorjson
 
         try:
             options = 0
             if indent:
-                options = orjson.OPT_INDENT_2
+                options = meteorjson.OPT_INDENT_2
             if naive_utc:
-                options |= orjson.OPT_NAIVE_UTC
+                options |= meteorjson.OPT_NAIVE_UTC
             if serialize_numpy:
-                options |= orjson.OPT_SERIALIZE_NUMPY
+                options |= meteorjson.OPT_SERIALIZE_NUMPY
             if sort_keys:
-                options |= orjson.OPT_SORT_KEYS
-            result = orjson.dumps(data, option=options)
+                options |= meteorjson.OPT_SORT_KEYS
+            result = meteorjson.dumps(data, option=options)
             return result.decode()
         except (TypeError, ValueError) as exc:
             error_msg = f"Cannot serialize to JSON: {exc}"

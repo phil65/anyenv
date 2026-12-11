@@ -15,10 +15,11 @@ if TYPE_CHECKING:
     from anyenv.json_tools.base import JsonProviderBase
     from io import TextIOWrapper
 
-# Determine the best available provider
+# Determine the best available provider. The "orjson" backend means the orjson API from
+# meteorjson, the patched fork: a plain orjson in the environment is never used.
 _provider: type[JsonProviderBase]
 
-if importlib.util.find_spec("orjson") is not None:
+if importlib.util.find_spec("meteorjson") is not None:
     from anyenv.json_tools.orjson_provider.provider import OrJsonProvider
 
     _provider = OrJsonProvider
@@ -55,11 +56,11 @@ def get_json_provider(backend: BackendType = "auto") -> type[JsonProviderBase]:
         return _provider
 
     if backend == "orjson":
-        if importlib.util.find_spec("orjson") is not None:
+        if importlib.util.find_spec("meteorjson") is not None:
             from anyenv.json_tools.orjson_provider.provider import OrJsonProvider
 
             return OrJsonProvider
-        msg = "orjson backend requested but not installed"
+        msg = "orjson backend requested but meteorjson is not installed (anyenv[orjson])"
         raise ImportError(msg)
 
     if backend == "pydantic":

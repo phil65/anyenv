@@ -266,3 +266,24 @@ def test_toml_tools_do_not_load_upath() -> None:
         [sys.executable, "-c", code], capture_output=True, text=True, check=False
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_orjson_itself_is_never_imported() -> None:
+    """The orjson backend and auto mode use meteorjson, never a plain orjson.
+
+    orjson has unpatched vulnerabilities; it may be installed by other packages.
+    """
+    import subprocess
+    import sys
+
+    code = (
+        "import sys, anyenv\n"
+        "from anyenv.json_tools import get_json_provider\n"
+        "anyenv.dump_json(anyenv.load_json('{\"a\": 1}'))\n"
+        "try:\n"
+        "    get_json_provider('orjson').load_json('{}')\n"
+        "except ImportError:\n"
+        "    pass\n"
+        "assert 'orjson' not in sys.modules, 'orjson was imported'\n"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True)
