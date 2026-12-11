@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 import os
 from pathlib import Path
+import sys
 from typing import TYPE_CHECKING, Any
 import uuid
 
@@ -108,6 +109,8 @@ class ProcessManager(ProcessManagerProtocol):
                 env=env or {},
                 process=process,
                 output_limit=output_limit,
+                # start_new_session: the process leads a group (Unix)
+                process_group=None if sys.platform == "win32" else process.pid,
             )
             self._processes[process_id] = running_proc
             # Start output collection task
@@ -219,8 +222,7 @@ class ProcessManager(ProcessManagerProtocol):
             msg = f"Process {process_id} not found"
             raise ValueError(msg)
         proc = self._processes[process_id]
-        if await proc.is_running():
-            await proc.kill()
+        await proc.kill()  # also what an exited shell left running
         if (task := self._output_tasks.get(process_id)) is not None:
             task.cancel()
             # Not `suppress(CancelledError)`: that would also swallow the caller's own

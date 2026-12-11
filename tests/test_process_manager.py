@@ -387,3 +387,23 @@ async def test_release_process_keeps_the_callers_cancellation(process_manager: P
     finally:
         finish.set()
         await output_task
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="process groups are Unix")
+@pytest.mark.parametrize("how", ["kill_process", "release_process", "cleanup"])
+async def test_ending_a_finished_shell_ends_its_background_children(
+    process_manager: ProcessManager, how: str
+):
+    """A command whose shell already exited (`server &`) still has its group killed."""
+    process_id = await process_manager.start_process(
+        "sleep 30 >/dev/null 2>&1 & echo $!", output_limit=None
+    )
+    child = int(await _wait_for_output(process_manager, process_id))
+    with anyio.fail_after(10):
+        await process_manager.processes[process_id].process.wait()  # the shell is gone
+    if how == "cleanup":
+        await process_manager.cleanup()
+    else:
+        await getattr(process_manager, how)(process_id)
+    assert await _gone(child)
+    await process_manager.cleanup()

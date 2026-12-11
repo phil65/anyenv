@@ -145,3 +145,31 @@ async def test_hard_kill_gives_group_children_the_graceful_timeout(tmp_path):
     await hard_kill(proc, graceful_timeout=5)
     assert await _gone(grandchild)
     assert marker.exists()
+
+
+async def test_kill_process_group_leaves_a_live_leader_alone():
+    """While a process holds the group's id (leader alive, or a reused pid) nothing is sent."""
+    from anyenv.processes import kill_process_group
+
+    proc = await create_process(
+        sys.executable, "-c", "import time; time.sleep(30)", start_new_session=True
+    )
+    try:
+        await kill_process_group(proc.pid, graceful_timeout=0.1)
+        await asyncio.sleep(0.2)
+        assert proc.returncode is None
+    finally:
+        await hard_kill(proc)
+
+
+async def test_kill_process_group_ends_what_an_exited_leader_left():
+    """The children of a reaped group leader get SIGTERM."""
+    from anyenv.processes import kill_process_group
+
+    proc = await create_shell_process(
+        "sleep 30 >/dev/null 2>&1 & echo $!", stdout="pipe", start_new_session=True
+    )
+    out, _ = await proc.communicate()
+    child = int(out)
+    await kill_process_group(proc.pid, graceful_timeout=2)
+    assert await _gone(child)

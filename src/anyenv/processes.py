@@ -1,6 +1,7 @@
 """Process ceation utilities."""
 
 import asyncio
+import contextlib
 import sys
 from typing import TYPE_CHECKING, Literal
 
@@ -131,14 +132,6 @@ async def _kill_unix(process: Process, graceful_timeout: float, force_timeout: f
         except ProcessLookupError:
             pass
 
-    def group_alive() -> bool:
-        assert group is not None
-        try:
-            os.killpg(group, 0)
-        except ProcessLookupError:
-            return False
-        return True
-
     loop = asyncio.get_running_loop()
     deadline = loop.time() + graceful_timeout
     send(signal.SIGTERM)
@@ -150,8 +143,68 @@ async def _kill_unix(process: Process, graceful_timeout: float, force_timeout: f
     if group is None:
         return
     # The leader is gone; its children get the rest of graceful_timeout to exit.
-    while group_alive() and loop.time() < deadline:
+    await _end_group(group, deadline)
+
+
+def _group_alive(pgid: int) -> bool:
+    import os
+
+    try:
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:  # members we can't signal (setuid): not ours to end
+        return False
+    return True
+
+
+async def _end_group(pgid: int, deadline: float) -> None:
+    """Wait until ``deadline`` (loop time) for the group to empty, then SIGKILL the rest."""
+    import os
+    import signal
+
+    loop = asyncio.get_running_loop()
+    while _group_alive(pgid) and loop.time() < deadline:
         await asyncio.sleep(0.05)
     # Only a group that still has members: an empty group's id can be reused.
-    if group_alive():
-        send(signal.SIGKILL)
+    if _group_alive(pgid):
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(pgid, signal.SIGKILL)
+
+
+async def kill_process_group(pgid: int, *, graceful_timeout: float = 5.0) -> None:
+    """End what is left of a process group whose leader already exited (Unix only).
+
+    For a process started with ``start_new_session=True`` that exited but left
+    children behind (a shell's ``server &``): SIGTERM to the group, SIGKILL after
+    ``graceful_timeout`` to the members still there. A group without members gets no
+    signal (its id may belong to someone else by now), nor does one while a process
+    with the id ``pgid`` lives (the leader didn't exit, or its pid was reused: a pid is
+    only free for reuse once its group is empty). On Windows this does nothing.
+
+    Args:
+        pgid: The process group id (the leader's pid, already reaped)
+        graceful_timeout: Seconds the members get to exit after SIGTERM
+    """
+    if sys.platform == "win32":
+        return
+    import os
+    import signal
+
+    try:
+        os.kill(pgid, 0)
+    except ProcessLookupError:
+        pass  # the leader is gone: the group's members are what's left
+    except OSError:
+        return
+    else:
+        return
+    if not _group_alive(pgid):
+        return
+
+    deadline = asyncio.get_running_loop().time() + graceful_timeout
+    try:
+        os.killpg(pgid, signal.SIGTERM)
+    except ProcessLookupError:
+        return
+    await _end_group(pgid, deadline)

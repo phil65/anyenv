@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 from anyenv.log import get_logger
 from anyenv.process_manager.models import ProcessOutput
-from anyenv.processes import hard_kill
+from anyenv.processes import hard_kill, kill_process_group
 
 
 if TYPE_CHECKING:
@@ -29,6 +29,8 @@ class RunningProcess:
     env: dict[str, str] = field(default_factory=dict)
     created_at: datetime = field(default_factory=datetime.now)
     output_limit: int | None = None
+    process_group: int | None = None
+    """The id of the process group the process leads (started in a session of its own)."""
     _stdout_buffer: list[str] = field(default_factory=list)
     _stderr_buffer: list[str] = field(default_factory=list)
     _output_size: int = 0
@@ -91,9 +93,15 @@ class RunningProcess:
         return await self.process.wait()
 
     async def kill(self) -> None:
-        """Terminate the process and its children (SIGTERM, then SIGKILL)."""
+        """Terminate the process and its children (SIGTERM, then SIGKILL).
+
+        With a `process_group`, children the process left behind when it exited
+        (a shell's ``server &``) are ended too.
+        """
         if await self.is_running():
             await hard_kill(self.process)
+        elif self.process_group is not None:
+            await kill_process_group(self.process_group)
 
 
 def _tail(data: bytes, size: int) -> str:
