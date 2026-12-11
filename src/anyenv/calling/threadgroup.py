@@ -17,28 +17,6 @@ if TYPE_CHECKING:
     from types import TracebackType
 
 
-class ContextExecutor(ThreadPoolExecutor):
-    """Thread pool executor that preserves context variables across threads.
-
-    This executor captures the current context variables when created and
-    initializes each worker thread with this context.
-    """
-
-    def __init__(self, max_workers: int | None = None) -> None:
-        """Initialize with the current context variables.
-
-        Args:
-            max_workers: Maximum number of worker threads to use
-        """
-        self.context = contextvars.copy_context()
-        super().__init__(max_workers=max_workers, initializer=self._set_child_context)
-
-    def _set_child_context(self) -> None:
-        """Set the captured context variables in the worker thread."""
-        for var, value in self.context.items():
-            var.set(value)
-
-
 class ThreadGroup[R = Any]:
     """Class that executes functions in parallel, with TaskGroup-like API."""
 
@@ -55,16 +33,16 @@ class ThreadGroup[R = Any]:
         Args:
             max_workers: Maximum number of worker threads
             raise_exceptions: If True, raises exceptions from tasks
-            preserve_context: If True, preserves context variables across threads
+            preserve_context: If True, every task sees the context variables as they
+                were when the group was created; if False, every task starts with an
+                empty context (also on free-threaded builds, whose new threads
+                inherit the caller's context by default).
         """
         self.max_workers = max_workers
         self.raise_exceptions = raise_exceptions
         self.preserve_context = preserve_context
-
-        if preserve_context:
-            self.executor: ThreadPoolExecutor = ContextExecutor(max_workers=self.max_workers)
-        else:
-            self.executor = ThreadPoolExecutor(max_workers=self.max_workers)
+        self._context = contextvars.copy_context() if preserve_context else None
+        self.executor = ThreadPoolExecutor(max_workers=self.max_workers)
 
         self.futures: list[concurrent.futures.Future[R]] = []
         self._results: list[R] = []
@@ -84,7 +62,13 @@ class ThreadGroup[R = Any]:
         Returns:
             Future object representing the execution of the function
         """
-        future = self.executor.submit(func, *args, **kwargs)
+        # each task runs in its own context: changes don't leak between tasks
+        context = self._context.copy() if self._context is not None else contextvars.Context()
+
+        def call() -> R:
+            return context.run(func, *args, **kwargs)
+
+        future = self.executor.submit(call)
         self.futures.append(future)
         return future
 

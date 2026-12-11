@@ -10,9 +10,8 @@ from concurrent.futures.thread import ThreadPoolExecutor
 from anyenv.calling import async_executor, threadgroup
 
 
-def test_context_executor_subclasses_real_thread_pool():
-    """ContextExecutor subclasses the real ThreadPoolExecutor class."""
-    assert threadgroup.ContextExecutor.__mro__[1] is ThreadPoolExecutor
+def test_threadgroup_uses_real_thread_pool():
+    """ThreadGroup uses the real ThreadPoolExecutor class."""
     assert threadgroup.ThreadPoolExecutor is ThreadPoolExecutor
 
 

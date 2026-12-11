@@ -28,5 +28,19 @@ def test_threadgroup():
     assert tg.results == ["main thread value"]
 
 
+def test_threadgroup_tasks_do_not_share_context_changes():
+    """A task's context changes stay in that task (also with one worker thread)."""
+    ctx_var = contextvars.ContextVar("counter", default=0)
+
+    def bump() -> int:
+        ctx_var.set(ctx_var.get() + 1)
+        return ctx_var.get()
+
+    with ThreadGroup[int](max_workers=1) as tg:
+        tg.spawn(bump)
+        tg.spawn(bump)
+    assert tg.results == [1, 1]
+
+
 if __name__ == "__main__":
     pytest.main([__file__])
