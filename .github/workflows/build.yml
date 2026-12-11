@@ -93,8 +93,8 @@ jobs:
           python-version: ${{ matrix.python_version }}
 
       - name: Install dependencies (uv sync)
-        # A free-threaded build may lack wheels for some extras: then it syncs without extras
-        run: uv sync --all-extras --no-group docs${{ endsWith(matrix.python_version, 't') && ' || uv sync --no-group docs' || '' }}
+        # Project-specific (anyenv): orjson refuses free-threaded builds; the other extras work
+        run: uv sync --all-extras --no-group docs${{ endsWith(matrix.python_version, 't') && ' --no-extra orjson' || '' }}
 
       - name: Run tests
         # In parallel (pytest-xdist); coverage in the coverage job only
