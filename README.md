@@ -222,19 +222,6 @@ class Client:
     async def load(self, key: str) -> bytes: ...
 ```
 
-## Testing Utilities
-
-Tools for testing and development:
-
-```python
-import my_module
-
-from anyenv import open_in_playground
-
-# A link to the Pydantic playground with the module's source (opens a browser)
-url = open_in_playground(my_module, dependencies=["anyenv"], open_browser=False)
-```
-
 ## Environment Compatibility
 
 All functionality automatically adapts to the execution environment:

@@ -44,7 +44,6 @@
     "load_toml",
     "log",
     "method_spawner",
-    "open_in_playground",
     "os_commands",
     "package_install",
     "parse_errors",
@@ -59,7 +58,6 @@
     "run_in_thread",
     "run_sync",
     "run_sync_in_thread",
-    "testing",
     "toml_tools",
     "version"
   ]
