@@ -156,10 +156,42 @@ anyenv 3.0 has one HTTP stack (httpx) and synchronous response accessors:
 The body helpers (`get_json`, `get_text`, `post_json`, ...) and their `*_sync` versions
 keep their API.
 
+## JSON and TOML
+
+`load_json` / `dump_json` and `load_toml` / `dump_toml` use the fastest installed backend
+(JSON: meteorjson from `anyenv[orjson]`, then pydantic-core, msgspec, the stdlib; TOML:
+toml-rs, rtoml, then the stdlib `tomllib` with `tomli-w`). Pass `return_type` to validate
+the result against a type (pydantic models, dataclasses, `TypedDict`, ...):
+
+```python
+import dataclasses
+
+import anyenv
+
+
+@dataclasses.dataclass
+class Config:
+    name: str
+    port: int
+
+
+anyenv.load_json('{"name": "app", "port": 8080}')  # {'name': 'app', 'port': 8080}
+anyenv.load_json('{"name": "app", "port": 8080}', return_type=Config)  # Config(...)
+anyenv.dump_json({"b": 1, "a": 2}, indent=True, sort_keys=True)  # str
+anyenv.load_toml('[tool]\nname = "app"')  # {'tool': {'name': 'app'}}
+anyenv.dump_toml({"tool": {"name": "app"}})  # '[tool]\nname = "app"\n'
+```
+
+Parse errors raise `JsonLoadError` / `TomlLoadError`, a failed validation a `TypeError`.
+`backend="stdlib"` (or `"orjson"`, `"pydantic"`, `"msgspec"`) picks a JSON backend
+explicitly.
+
 ## LSP diagnostics
 
-`DiagnosticRunner` runs the CLI diagnostics of language servers (pyright, mypy, ty, ...);
-`run_all(files, concurrency=n)` runs up to `n` servers at once (default: one after another).
+`anyenv.lsp_servers.DiagnosticRunner` runs the CLI diagnostics of language servers
+(pyright, mypy, ty, ...): `register_defaults()` registers the known ones, `run(server_id,
+files)` runs one, `run_all(files, concurrency=n)` runs up to `n` servers at once (default:
+one after another).
 
 ## Package Installation
 
