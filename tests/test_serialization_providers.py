@@ -9,6 +9,7 @@ import datetime as dt
 import subprocess
 import sys
 from typing import TYPE_CHECKING, Any
+import uuid
 
 import pytest
 
@@ -118,11 +119,51 @@ def test_json_unserializable_raises_json_dump_error(backend: JsonBackend) -> Non
         _json_provider(backend).dump_json({"a": object()})
 
 
-@pytest.mark.parametrize("backend", ["pydantic", "msgspec", "stdlib"])
-def test_json_rejected_naive_datetime_raises_json_dump_error(backend: JsonBackend) -> None:
-    """The backends that refuse naive datetimes (without naive_utc) say so as JsonDumpError."""
-    with pytest.raises(JsonDumpError, match="Naive datetime"):
-        _json_provider(backend).dump_json({"t": dt.datetime(2024, 1, 2)})
+@pytest.mark.parametrize("backend", JSON_BACKENDS)
+def test_json_naive_datetime_as_iso(backend: JsonBackend) -> None:
+    """Naive datetimes serialize as ISO strings without a TZ suffix on every backend."""
+    text = _json_provider(backend).dump_json({"t": dt.datetime(2024, 1, 2, 3, 4, 5)})
+    assert text == '{"t":"2024-01-02T03:04:05"}'
+
+
+@pytest.mark.parametrize("backend", JSON_BACKENDS)
+def test_json_date_time_and_uuid(backend: JsonBackend) -> None:
+    """date, time and UUID serialize identically across every backend."""
+    provider = _json_provider(backend)
+    uid = uuid.UUID("12345678-1234-5678-1234-567812345678")
+    payload = {"d": dt.date(2024, 1, 2), "t": dt.time(3, 4, 5), "u": uid}
+    expected = '{"d":"2024-01-02","t":"03:04:05","u":"12345678-1234-5678-1234-567812345678"}'
+    assert provider.dump_json(payload) == expected
+    assert provider.dump_json(payload, sort_keys=True) == expected
+
+
+@pytest.mark.parametrize("backend", JSON_BACKENDS)
+def test_json_non_finite_floats(backend: JsonBackend) -> None:
+    """NaN and Infinity dump as null and are rejected on load by every backend."""
+    provider = _json_provider(backend)
+    payload = {"nan": float("nan"), "inf": float("inf"), "ninf": float("-inf"), "ok": 1.5}
+    for sort_keys in (False, True):
+        text = provider.dump_json(payload, sort_keys=sort_keys)
+        assert provider.load_json(text) == {"nan": None, "inf": None, "ninf": None, "ok": 1.5}
+    for bad in ("NaN", "Infinity", "-Infinity", '{"x": NaN}'):
+        with pytest.raises(JsonLoadError):
+            provider.load_json(bad)
+
+
+@pytest.mark.parametrize("backend", JSON_BACKENDS)
+def test_json_non_ascii_is_not_escaped(backend: JsonBackend) -> None:
+    """Non-ASCII text is emitted directly as UTF-8, never ASCII-escaped."""
+    text = _json_provider(backend).dump_json({"s": "ü日本語"})
+    assert text == '{"s":"ü日本語"}'
+
+
+@pytest.mark.parametrize("backend", JSON_BACKENDS)
+def test_json_circular_reference_raises_json_dump_error(backend: JsonBackend) -> None:
+    """Circular containers raise JsonDumpError on every backend."""
+    data: dict[str, Any] = {}
+    data["self"] = data
+    with pytest.raises(JsonDumpError):
+        _json_provider(backend).dump_json(data)
 
 
 def test_json_unknown_backend() -> None:

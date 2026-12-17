@@ -50,7 +50,7 @@ class PydanticProvider(JsonProviderBase):
                     source_content = data
                 case bytes():
                     source_content = data.decode(errors="replace")
-            return from_json(data)
+            return from_json(data, allow_inf_nan=False)
         except Exception as exc:
             msg, line, column = _extract_pydantic_error_info(exc)
             raise JsonLoadError(  # noqa: TRY003
@@ -82,14 +82,13 @@ class PydanticProvider(JsonProviderBase):
                 sort_keys=sort_keys,
             )
         try:
-            # Handle datetime objects first
-            data = handle_datetimes(data, naive_utc)
+            if naive_utc:
+                data = handle_datetimes(data, naive_utc=True)
 
-            # Then process numpy arrays if requested
             if serialize_numpy:
                 data = prepare_numpy_arrays(data)
 
-            return to_json(data, indent=2 if indent else None).decode()
+            return to_json(data, indent=2 if indent else None, inf_nan_mode="null").decode()
         except Exception as exc:
             error_msg = f"Cannot serialize to JSON: {exc}"
             raise JsonDumpError(error_msg) from exc

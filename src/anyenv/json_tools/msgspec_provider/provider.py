@@ -69,16 +69,15 @@ class MsgSpecProvider(JsonProviderBase):
         import msgspec.json
 
         try:
-            # Handle datetime objects first
-            data = handle_datetimes(data, naive_utc)
+            if naive_utc:
+                data = handle_datetimes(data, naive_utc=True)
 
-            # Then process numpy arrays if requested
             if serialize_numpy:
                 data = prepare_numpy_arrays(data)
             result = msgspec.json.encode(data, order="sorted" if sort_keys else None)
             if indent:
                 return msgspec.json.format(result, indent=2).decode()
             return result.decode()
-        except (TypeError, ValueError, msgspec.EncodeError) as exc:  # ValueError: naive datetime
+        except (TypeError, ValueError, RecursionError, msgspec.EncodeError) as exc:
             error_msg = f"Cannot serialize to JSON: {exc}"
             raise JsonDumpError(error_msg) from exc

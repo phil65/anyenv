@@ -2,38 +2,63 @@
 
 import datetime as dt
 import importlib.util
+import math
 from typing import Any
 
 
 def handle_datetimes(data: Any, naive_utc: bool) -> Any:
-    """Handle datetime objects consistently across serializers.
+    """Attach UTC to naive datetime objects when ``naive_utc=True``.
 
-    If naive_utc=False: Raise an error for naive datetime objects
-    If naive_utc=True: Treat naive datetime objects as UTC
+    When ``naive_utc=False`` this is a no-op so serializers emit naive datetimes as
+    ISO strings without a timezone suffix (matching orjson/meteorjson).
     """
+    if not naive_utc:
+        return data
 
-    # Define a recursive conversion function
     def _convert(obj: Any) -> Any:
         if isinstance(obj, dt.datetime):
-            # Check if it's a naive datetime (no tzinfo)
-            if obj.tzinfo is None:
-                if not naive_utc:
-                    msg = (
-                        "Naive datetime objects are not allowed. "
-                        "Set naive_utc=True or provide timezone."
-                    )
-                    raise ValueError(msg)
-                # Interpret as UTC without changing the actual time
-                return obj.replace(tzinfo=dt.UTC)
-
-        # Handle nested dictionaries
-        elif isinstance(obj, dict):
+            return obj.replace(tzinfo=dt.UTC) if obj.tzinfo is None else obj
+        if isinstance(obj, dict):
             return {key: _convert(value) for key, value in obj.items()}
-        # Handle lists, tuples, and sets
-        elif isinstance(obj, list | tuple | set):
+        if isinstance(obj, list):
             return [_convert(item) for item in obj]
+        if isinstance(obj, tuple):
+            return tuple(_convert(item) for item in obj)
+        if isinstance(obj, set):
+            return {_convert(item) for item in obj}
+        return obj
 
-        # Return other types as-is
+    return _convert(data)
+
+
+def replace_non_finite_floats(data: Any) -> Any:
+    """Recursively replace NaN and Infinity floats with None (valid RFC 8259 JSON)."""
+    seen: set[int] = set()
+
+    def _convert(obj: Any) -> Any:
+        if isinstance(obj, float):
+            return None if not math.isfinite(obj) else obj
+        if isinstance(obj, dict):
+            obj_id = id(obj)
+            if obj_id in seen:
+                msg = "Circular reference detected"
+                raise ValueError(msg)
+            seen.add(obj_id)
+            try:
+                return {key: _convert(value) for key, value in obj.items()}
+            finally:
+                seen.discard(obj_id)
+        if isinstance(obj, list | tuple):
+            obj_id = id(obj)
+            if obj_id in seen:
+                msg = "Circular reference detected"
+                raise ValueError(msg)
+            seen.add(obj_id)
+            try:
+                converted = [_convert(item) for item in obj]
+                return tuple(converted) if isinstance(obj, tuple) else converted
+            finally:
+                seen.discard(obj_id)
         return obj
 
     return _convert(data)
