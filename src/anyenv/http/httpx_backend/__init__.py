@@ -15,7 +15,7 @@ def __getattr__(name: str) -> Any:
 
 
 __all__ = [
-    "JSTransport",  # pyright: ignore[reportUnsupportedDunderAll]
+    "JSTransport",
     "get_httpx_module",
     "get_js_transport_class",
 ]
