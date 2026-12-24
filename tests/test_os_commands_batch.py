@@ -1,0 +1,100 @@
+"""Tests for CommandBatch, with the shell of the current platform."""
+
+import subprocess
+from typing import TYPE_CHECKING, Any
+
+from anyenv.os_commands import CommandBatch, get_os_command_provider
+from anyenv.os_commands._quoting import powershell_script
+
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+
+def _run(batch: CommandBatch) -> list[Any]:
+    result = subprocess.run(
+        batch.create_batch_command(),
+        shell=True,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    return batch.parse_batch_output(result.stdout)
+
+
+def test_results_do_not_depend_on_other_commands(tmp_path: Path) -> None:
+    """Each command runs and gets its own result, whatever the ones before it did."""
+    provider = get_os_command_provider()
+    file, target, directory = tmp_path / "file", tmp_path / "target", tmp_path / "dir"
+    file.write_text("x")
+    directory.mkdir()
+    missing = str(tmp_path / "missing")
+    batch = CommandBatch()
+    batch.add(provider.get_command("copy_path"), missing, str(tmp_path / "copy"))
+    batch.add(provider.get_command("remove_path"), missing)
+    batch.add(provider.get_command("which"), "no-such-tool")
+    batch.add(provider.get_command("copy_path"), str(file), str(target))
+    batch.add(provider.get_command("remove_path"), str(directory))  # not recursive: refused
+    batch.add(provider.get_command("exists"), str(file))
+    batch.add(provider.get_command("remove_path"), str(file))
+    batch.add(provider.get_command("create_directory"), str(directory), parents=False)
+    assert _run(batch) == [False, False, None, True, False, True, True, False]
+    assert target.exists()
+    assert directory.exists()
+    assert not file.exists()
+
+
+def test_failed_command_without_exit_code_parser_is_none(tmp_path: Path) -> None:
+    """A missing path gives None for its commands and keeps the other results."""
+    provider = get_os_command_provider()
+    file = tmp_path / "file"
+    file.write_text("abc")
+    missing = str(tmp_path / "missing")
+    batch = CommandBatch()
+    batch.add(provider.get_command("file_info"), missing)
+    batch.add(provider.get_command("list_directory"), missing)
+    batch.add(provider.get_command("base64_encode"), missing)
+    batch.add(provider.get_command("file_info"), path=str(file))
+    batch.add(provider.get_command("list_directory"), str(tmp_path))
+    batch.add(provider.get_command("base64_encode"), str(file))
+    *failed, info, entries, data = _run(batch)
+    assert failed == [None, None, None]
+    assert (info.name, info.path, info.size) == ("file", str(file), 3)
+    assert [e.name for e in entries] == ["file"]
+    assert data == b"abc"
+
+
+def test_partial_listing_is_kept() -> None:
+    """`find` and `ls` fail for one unreadable entry, but list the others."""
+    provider = get_os_command_provider("Linux")
+    batch = CommandBatch(platform="unix")
+    batch.add(provider.get_command("find"), "d", with_stats=False)
+    batch.add(provider.get_command("find"), "d", with_stats=False)
+    found, nothing = batch.parse_batch_output(
+        "d/a\nd/b\n:::EXIT:1:::\n:::CMDDELIM:::\n:::EXIT:1:::\n"
+    )
+    assert [e.path for e in found] == ["d/a", "d/b"]
+    assert nothing is None
+
+
+def test_missing_exit_code_is_a_failure() -> None:
+    """An empty exit code, or none because the output was cut, is no success."""
+    provider = get_os_command_provider("Windows")
+    batch = CommandBatch(platform="windows")
+    batch.add(provider.get_command("copy_path"), "a", "b")
+    batch.add(provider.get_command("remove_path"), "a")
+    assert batch.parse_batch_output(":::EXIT::::\n:::CMDDELIM:::\n") == [False, False]
+
+
+def test_windows_batch_checks_every_command() -> None:
+    """Cmdlets don't set $LASTEXITCODE, native programs don't reset it, `exit` ends the batch."""
+    provider = get_os_command_provider("Windows")
+    batch = CommandBatch(platform="windows")
+    for path in ("a", "b"):
+        batch.add(provider.get_command("remove_path"), path)
+    script = powershell_script(batch.create_batch_command())
+    assert script is not None
+    for expected in ("$global:LASTEXITCODE = 0; try {", "$ok = $?", "catch { $ok = $false }"):
+        assert script.count(expected) == 2, expected  # noqa: PLR2004
+    assert "exit 1" not in script

@@ -170,7 +170,7 @@ def test_windows_batch_rewraps_scripts():
     batch.add(provider.get_command("pwd"))
     script = decode(batch.create_batch_command())
     assert "Test-Path -LiteralPath 'it''s'" in script
-    assert "try { cd }" in script
+    assert "try { cd; " in script
 
 
 @unix_only

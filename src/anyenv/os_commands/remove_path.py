@@ -86,7 +86,9 @@ class WindowsRemovePathCommand(RemovePathCommand):
             return powershell(f"Remove-Item -LiteralPath {literal} -Recurse -Force")
         # Like `rm` without -r: directories are refused.
         return powershell(
-            f"if (Test-Path -LiteralPath {literal} -PathType Container) {{ exit 1 }}; "
+            # `throw` also gives exit code 1, but `exit` would end a batch.
+            f"if (Test-Path -LiteralPath {literal} -PathType Container) "
+            "{ throw 'Is a directory' }; "
             f"Remove-Item -LiteralPath {literal} -Force"
         )
 
