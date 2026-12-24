@@ -18,6 +18,16 @@ DELIMITER = ":::CMDDELIM:::"
 EXIT_MARKER = ":::EXIT:"
 END_MARKER = ":::"
 
+# Runs one command of a Windows batch and prints its exit code. Only native programs set
+# $LASTEXITCODE (and nothing resets it): for cmdlets, `$?` tells whether the last one worked.
+# Defined once per batch, because cmd.exe takes at most 8191 characters.
+_PS_RUN = (
+    "function b($c) { $global:LASTEXITCODE = 0; "
+    "try { . $c } catch { $global:ok = $false }; "
+    "if ($LASTEXITCODE -eq 0 -and -not $ok) { $global:LASTEXITCODE = 1 }; "
+    f"Write-Host ('{EXIT_MARKER}' + $LASTEXITCODE + '{END_MARKER}') }}; "
+)
+
 
 @dataclass
 class PendingCommand:
@@ -36,6 +46,9 @@ class CommandBatch:
     This class allows you to combine multiple OS commands into a single
     shell invocation, reducing round-trips when commands are executed
     over a protocol (SSH, containers, etc.).
+
+    On Windows, cmd.exe refuses command lines of more than 8191 characters: split larger
+    batches (about 10 commands with long paths fit into one).
 
     Example:
         >>> provider = get_os_command_provider()
@@ -102,21 +115,11 @@ class CommandBatch:
             # Unwrap PowerShell commands; the batch re-wraps them as one script.
             inner_cmd = powershell_script(cmd.command_str) or cmd.command_str
 
-            # Only native programs set $LASTEXITCODE (and nothing resets it): for cmdlets,
-            # `$?` tells whether the last one worked.
-            parts.append(
-                "$global:LASTEXITCODE = 0; "
-                f"try {{ {inner_cmd}; $ok = $? }} catch {{ $ok = $false }}; "
-                "if ($LASTEXITCODE -eq 0 -and -not $ok) { $global:LASTEXITCODE = 1 }; "
-                f"Write-Host '{EXIT_MARKER}' -NoNewline; "
-                f"Write-Host $LASTEXITCODE -NoNewline; "
-                f"Write-Host '{END_MARKER}'"
-            )
+            parts.append(f"b {{{inner_cmd}; $global:ok = $?}}")
 
         # Join with delimiter output between commands
         delimiter_cmd = f"Write-Host '{DELIMITER}'"
-        script = f"; {delimiter_cmd}; ".join(parts)
-        return powershell(script)
+        return powershell(_PS_RUN + f"; {delimiter_cmd}; ".join(parts))
 
     def parse_batch_output(self, output: str) -> list[Any]:
         """Parse the combined output back to individual command results.

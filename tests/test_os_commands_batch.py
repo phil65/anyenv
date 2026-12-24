@@ -65,6 +65,15 @@ def test_failed_command_without_exit_code_parser_is_none(tmp_path: Path) -> None
     assert data == b"abc"
 
 
+def test_windows_batch_stays_short() -> None:
+    """The code around each command is small: cmd.exe takes at most 8191 characters."""
+    provider = get_os_command_provider("Windows")
+    batch = CommandBatch(platform="windows")
+    for i in range(10):
+        batch.add(provider.get_command("exists"), rf"C:\Users\someone\AppData\Local\Temp\{i}")
+    assert len(batch.create_batch_command()) < 4500  # noqa: PLR2004
+
+
 def test_partial_listing_is_kept() -> None:
     """`find` and `ls` fail for one unreadable entry, but list the others."""
     provider = get_os_command_provider("Linux")
@@ -95,6 +104,7 @@ def test_windows_batch_checks_every_command() -> None:
         batch.add(provider.get_command("remove_path"), path)
     script = powershell_script(batch.create_batch_command())
     assert script is not None
-    for expected in ("$global:LASTEXITCODE = 0; try {", "$ok = $?", "catch { $ok = $false }"):
-        assert script.count(expected) == 2, expected  # noqa: PLR2004
+    assert script.count("$global:LASTEXITCODE = 0; try {") == 1  # in the function `b`
+    assert script.count("; b {") == 2  # noqa: PLR2004
+    assert script.count("; $global:ok = $?}") == 2  # noqa: PLR2004
     assert "exit 1" not in script
