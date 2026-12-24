@@ -88,6 +88,48 @@ def test_list_directory_command(
     assert "subdir" in names
 
 
+def test_list_directory_keeps_names(provider: OSCommandProvider, temp_dir: Path):
+    """Names with spaces or like a column title, and links, come back unchanged."""
+    expected = {"my dir": "directory", "my report.txt": "file", "Models.py": "file"}
+    if sys.platform != "win32":
+        expected |= {"a  b": "file", " x -> y": "file", "link to": "link", "broken": "link"}
+        (temp_dir / "link to").symlink_to("my dir")
+        (temp_dir / "broken").symlink_to("not -> there")
+    for name, kind in expected.items():
+        if kind == "directory":
+            (temp_dir / name).mkdir()
+        elif kind == "file":
+            (temp_dir / name).write_text("content")
+
+    command = provider.get_command("list_directory")
+    output, exit_code = run_command(command.create_command(str(temp_dir)))
+    assert exit_code == 0
+    entries = command.parse_command(output, str(temp_dir))
+    assert {e.name: e.type for e in entries} == expected
+    assert all(Path(e.path) == temp_dir / e.name for e in entries)
+    assert all(e.size == len("content") for e in entries if e.type == "file")
+
+
+def test_windows_list_directory_output():
+    """One line per entry: no table, whose columns depend on the names and the width."""
+    cmd = get_os_command_provider("Windows").get_command("list_directory")
+    assert "Format-Table" not in script_of(cmd.create_command("C:\\x"))
+    output = (
+        "d-----||12/24/2026 21:19:17|my dir\r\n"
+        "-a----|3|12/24/2026 21:19:17|my report.txt\r\n"
+        "-a----|0|12/24/2026 21:19:17|Models.py\r\n"
+    )
+    entries = cmd.parse_command(output, "C:\\x")
+    assert [(e.path, e.type, e.size) for e in entries] == [
+        ("C:\\x\\my dir", "directory", 0),
+        ("C:\\x\\my report.txt", "file", 3),
+        ("C:\\x\\Models.py", "file", 0),
+    ]
+    assert entries[1].timestamp == "12/24/2026 21:19:17"
+    assert entries[1].permissions == "-a----"
+    assert cmd.parse_command("", "C:\\x") == []
+
+
 def test_exists_command(provider: OSCommandProvider, test_file: Path, temp_dir: Path):
     """Test exists command: create → execute → parse."""
     # Test existing file

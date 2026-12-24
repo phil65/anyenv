@@ -1,5 +1,6 @@
 """List directory command implementations for different operating systems."""
 
+import re
 from typing import Literal
 
 from ._quoting import powershell, ps_literal, sh_path
@@ -11,7 +12,13 @@ from .models import DirectoryEntry
 MIN_LS_PARTS = 7  # Minimum parts for valid ls -la line
 MIN_LS_PARTS_3_TIMESTAMP = 9  # Parts needed for 3-part timestamp format
 MIN_LS_PARTS_2_TIMESTAMP = 8  # Parts needed for 2-part timestamp format
-MIN_WINDOWS_DIR_PARTS = 4  # Minimum parts for Windows dir output
+WINDOWS_ENTRY_PARTS = 4  # Parts of a line of the Windows listing
+
+
+def _after_fields(line: str, count: int) -> str:
+    """The name in an ls line: all after `count` fields and one space, its own spaces included."""
+    match = re.match(rf"(?:\S+\s+){{{count - 1}}}\S+\s(.*?)\r?$", line)
+    return match.group(1) if match else ""
 
 
 class UnixListDirectoryCommand(ListDirectoryCommand):
@@ -43,7 +50,7 @@ class UnixListDirectoryCommand(ListDirectoryCommand):
         Returns:
             List of DirectoryEntry objects
         """
-        lines = output.strip().split("\n")
+        lines = output.split("\n")
         if not lines:
             return []
 
@@ -78,15 +85,15 @@ class UnixListDirectoryCommand(ListDirectoryCommand):
         ):
             # 3-part timestamp: month day time/year
             timestamp = f"{parts[5]} {parts[6]} {parts[7]}"
-            name = " ".join(parts[8:])
+            name = _after_fields(line, 8)
         elif len(parts) >= MIN_LS_PARTS_2_TIMESTAMP:
             # 2-part timestamp: date time
             timestamp = f"{parts[5]} {parts[6]}"
-            name = " ".join(parts[7:])
+            name = _after_fields(line, 7)
         else:
             # Fallback: single part timestamp
             timestamp = parts[5]
-            name = " ".join(parts[6:])
+            name = line.split(None, 6)[6]
 
         # Determine file type
         file_type: Literal["file", "directory", "link"]
@@ -94,6 +101,7 @@ class UnixListDirectoryCommand(ListDirectoryCommand):
             file_type = "directory"
         elif permissions.startswith("l"):
             file_type = "link"
+            name = name.partition(" -> ")[0]  # followed by the target
         else:
             file_type = "file"
 
@@ -157,9 +165,9 @@ class WindowsListDirectoryCommand(ListDirectoryCommand):
             The PowerShell command string
         """
         target = f" -LiteralPath {ps_literal(path)}" if path else ""
-        return powershell(
-            f"Get-ChildItem{target} | Format-Table -AutoSize Name, Mode, Length, LastWriteTime"
-        )
+        # One line per entry. The name comes last: nothing in it can be taken for a separator.
+        fields = "$($_.Mode)|$($_.Length)|$($_.LastWriteTime)|$($_.Name)"
+        return powershell(f'Get-ChildItem{target} | ForEach-Object {{ "{fields}" }}')
 
     def parse_command(
         self,
@@ -169,76 +177,30 @@ class WindowsListDirectoryCommand(ListDirectoryCommand):
         """Parse Windows PowerShell Get-ChildItem output.
 
         Args:
-            output: Raw PowerShell command output
+            output: Raw PowerShell command output (mode|size|timestamp|name per line)
             path: Base directory path
 
         Returns:
             List of DirectoryEntry objects
         """
-        lines = output.strip().split("\n")
-        if not lines:
-            return []
-
         files: list[DirectoryEntry] = []
-
-        # Skip header lines and empty lines
-        data_lines = []
-        for line in lines:
-            line = line.strip()
-            if not line or line.startswith(("----", "Name", "Mode")):
+        for line in output.split("\n"):
+            parts = line.rstrip("\r").split("|", WINDOWS_ENTRY_PARTS - 1)
+            if len(parts) < WINDOWS_ENTRY_PARTS:
                 continue
-            data_lines.append(line)
-
-        # Parse PowerShell Format-Table output
-        for line in data_lines:
-            parsed = self._parse_powershell_line(line, path)
-            if parsed and parsed.name not in (".", ".."):
-                files.append(parsed)
-
-        return files
-
-    def _parse_powershell_line(self, line: str, base_path: str) -> DirectoryEntry | None:
-        """Parse PowerShell Format-Table output line."""
-        # PowerShell Format-Table output: Name Mode Length LastWriteTime
-        # Split by multiple spaces to handle columns
-        parts = line.split()
-        if len(parts) < MIN_WINDOWS_DIR_PARTS:
-            return None
-
-        try:
-            name = parts[0]
-            mode = parts[1]
-            length_str = parts[2]
-            # LastWriteTime might be split across multiple parts
-            timestamp_parts = parts[3:]
-            timestamp = " ".join(timestamp_parts) if timestamp_parts else ""
-
-            # Determine file type from mode
-            file_type: Literal["file", "directory", "link"]
-            if mode.startswith("d") or "-" not in mode:
-                file_type = "directory"
-                size = 0
-            else:
-                file_type = "file"
-                # Parse size, handle non-numeric values
-                try:
-                    size = int(length_str) if length_str.isdigit() else 0
-                except ValueError, AttributeError:
-                    size = 0
-
-            # Build full path
-            full_path = f"{base_path}\\{name}".replace("/", "\\") if base_path else name
-
-            return DirectoryEntry(
-                name=name,
-                path=full_path,
-                type=file_type,
-                size=size,
-                timestamp=timestamp,
-                permissions=mode,
+            mode, length, timestamp, name = parts
+            is_directory = mode.startswith("d")
+            files.append(
+                DirectoryEntry(
+                    name=name,
+                    path=f"{path}\\{name}".replace("/", "\\") if path else name,
+                    type="directory" if is_directory else "file",
+                    size=int(length) if length.isdigit() and not is_directory else 0,
+                    timestamp=timestamp,
+                    permissions=mode,
+                )
             )
-        except ValueError, IndexError:
-            return None
+        return files
 
 
 if __name__ == "__main__":
