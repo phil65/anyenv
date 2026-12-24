@@ -2,6 +2,8 @@
 
 import shlex
 
+import pytest
+
 from anyenv.lsp_servers._runner import DiagnosticRunner, SimpleCommandResult
 from anyenv.lsp_servers._servers.python_lsps import PYRIGHT
 
@@ -58,3 +60,41 @@ async def test_run_all_runs_servers_in_parallel_up_to_concurrency():
     peak, order = await _run_with_concurrency(2)
     assert peak == 2  # noqa: PLR2004
     assert order == ["pyright", "mypy", "ty"]
+
+
+NOT_FOUND = "/bin/sh: 1: pyright: not found\n"
+FINDING = """{"generalDiagnostics": [{"file": "a.py", "message": "m", "severity": "error"}]}"""
+
+
+@pytest.mark.parametrize(
+    ("result", "error"),
+    [
+        (SimpleCommandResult("", NOT_FOUND, 127, 0.1), NOT_FOUND.strip()),
+        (SimpleCommandResult("No such file", "", 4, 0.1), "No such file"),
+        (SimpleCommandResult(None, None, 1, 0.1), "pyright exited with code 1"),
+        (SimpleCommandResult("{}", "a warning", 0, 0.1), None),
+        (SimpleCommandResult("{}", "", None, 0.1), None),  # exit code unknown
+    ],
+    ids=["not installed", "error on stdout", "no output", "clean", "no exit code"],
+)
+async def test_run_reports_a_tool_that_failed(result: SimpleCommandResult, error: str | None):
+    """Without diagnostics, a non-zero exit code is a failure of the tool."""
+
+    async def executor(command: str) -> SimpleCommandResult:
+        return result
+
+    res = await DiagnosticRunner(executor).run(PYRIGHT, ["a.py"])
+    assert (res.diagnostics, res.success, res.error) == ([], error is None, error)
+    assert res.duration == result.duration
+
+
+async def test_run_with_findings_is_a_success():
+    """Tools exit with 1 if they find something."""
+
+    async def executor(command: str) -> SimpleCommandResult:
+        return SimpleCommandResult(FINDING, "a warning", 1, 0.1)
+
+    res = await DiagnosticRunner(executor).run(PYRIGHT, ["a.py"])
+    assert [d.message for d in res.diagnostics] == ["m"]
+    assert res.success
+    assert res.error is None

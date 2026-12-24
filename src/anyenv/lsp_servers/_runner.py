@@ -111,7 +111,8 @@ class DiagnosticRunner:
             files: File paths to check
 
         Returns:
-            DiagnosticsResult with parsed diagnostics
+            DiagnosticsResult with parsed diagnostics; ``success`` is False (and ``error``
+            set) if the tool failed, e.g. because it is not installed
         """
         if isinstance(server, str):
             srv = self.get_server(server)
@@ -127,8 +128,15 @@ class DiagnosticRunner:
         command = server.build_diagnostic_command(files)
         result = await self._executor(command)
         diagnostics = server.parse_diagnostics(result.stdout or "", result.stderr or "")
-        # Parsing succeeded, even if there are errors
-        return DiagnosticsResult(diagnostics=diagnostics, success=True, duration=result.duration)
+        # A non-zero exit code is normal for a tool that found something; without
+        # diagnostics, the tool is missing, crashed or rejected its arguments.
+        error: str | None = None
+        if result.exit_code and not diagnostics:
+            output = (result.stderr or "").strip() or (result.stdout or "").strip()
+            error = output or f"{server.id} exited with code {result.exit_code}"
+        return DiagnosticsResult(
+            diagnostics=diagnostics, success=error is None, duration=result.duration, error=error
+        )
 
     async def run_all(
         self, files: list[str], *, concurrency: int = 1
@@ -169,7 +177,8 @@ class DiagnosticRunner:
             path: File path to check
 
         Returns:
-            Combined list of diagnostics from all applicable servers
+            Combined list of diagnostics from all applicable servers. Those that fail (e.g.
+            because they are not installed) add none: use `run_all` to see their errors.
         """
         all_diagnostics: list[Diagnostic] = []
         for server in self.get_servers_for_file(path):
