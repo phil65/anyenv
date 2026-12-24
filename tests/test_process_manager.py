@@ -8,6 +8,7 @@ import anyio
 import pytest
 
 from anyenv.process_manager import ProcessManager, ProcessOutput
+from anyenv.process_manager.process_manager import BaseTerminal
 
 
 @pytest.fixture
@@ -340,6 +341,23 @@ def test_truncation_keeps_output_within_limit(stdout: str, stderr: str):
     assert stderr.endswith(out.stderr)
     if stderr:
         assert out.stderr  # the tail of stderr survives
+
+
+@pytest.mark.parametrize(
+    "chunks",
+    [["x" * 1500 + "\nerror: boom\n"], ["a" * 950, "b" * 60], ["é" * 400] * 3 + ["end"]],
+    ids=["one chunk over the limit", "two chunks", "multi-byte characters"],
+)
+def test_terminal_keeps_the_end_of_its_output(chunks: list[str]):
+    """Truncation cuts the oldest output within a chunk instead of dropping whole chunks."""
+    terminal = BaseTerminal("t", "cmd", [], output_limit=1000)
+    for chunk in chunks:
+        terminal.add_output(chunk)
+    marker, _, kept = terminal.get_output().partition("\n")
+    assert marker == "(output truncated)"
+    assert "".join(chunks).endswith(kept)
+    assert 890 <= len(kept.encode()) <= 1000  # noqa: PLR2004
+    assert terminal._output_size == len(kept.encode())  # noqa: SLF001
 
 
 async def test_wait_for_exit_after_kill_returns_the_exit_code(process_manager: ProcessManager):
