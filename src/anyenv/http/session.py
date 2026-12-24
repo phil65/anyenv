@@ -158,6 +158,13 @@ def create_client(
     return client_cls(storage=storage, ttl=cache.ttl, **kwargs), httpx_mod
 
 
+def _merge_headers(headers: HeaderType, override: HeaderType) -> HeaderType:
+    """Headers with `override` replacing those of the same name, whatever the capitalisation."""
+    replaced = {name.lower() for name in override}
+    kept = {name: value for name, value in headers.items() if name.lower() not in replaced}
+    return {**kept, **override}
+
+
 def apply_auth(
     headers: HeaderType,
     params: ParamsType | None,
@@ -171,18 +178,17 @@ def apply_auth(
     if api_key is None:
         return headers, params
     key = api_key.get_secret_value() if isinstance(api_key, SecretStr) else api_key
-    headers = dict(headers)
     match auth_type:
         case "bearer":
-            headers["Authorization"] = f"Bearer {key}"
+            headers = _merge_headers(headers, {"Authorization": f"Bearer {key}"})
         case "basic":
             if auth_username is None:
                 msg = "auth_username is required for basic authentication"
                 raise ValueError(msg)
             encoded = base64.b64encode(f"{auth_username}:{key}".encode()).decode()
-            headers["Authorization"] = f"Basic {encoded}"
+            headers = _merge_headers(headers, {"Authorization": f"Basic {encoded}"})
         case "header":
-            headers[auth_header_name or _DEFAULT_API_KEY_HEADER] = key
+            headers = _merge_headers(headers, {auth_header_name or _DEFAULT_API_KEY_HEADER: key})
         case "query":
             params = {**(params or {}), "api_key": key}
         case _ as unreachable:
@@ -277,7 +283,7 @@ class HttpSession:
 
     def _headers_for(self, url: str, headers: HeaderType | None) -> HeaderType:
         own = self.headers if self._under_base_url(url) else {}
-        return header_middlewares.apply(url, {**own, **(headers or {})})
+        return header_middlewares.apply(url, _merge_headers(own, headers or {}))
 
     def _origin_bound(self, url: str, *extra: str) -> dict[str, Any]:
         """Request extensions that keep the base_url's headers (and ``extra``) on url's origin.
