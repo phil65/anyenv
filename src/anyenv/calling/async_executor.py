@@ -21,6 +21,7 @@ from typing import (
 )
 import warnings
 
+from anyenv._handlers import call_handler
 from anyenv.calling.multieventhandler import MultiEventHandler
 
 
@@ -382,9 +383,7 @@ class EventFilteredConnection[E]:
         # Create filtered handler wrapper
         async def filtered_handler(event: Any) -> Any:
             if isinstance(event, self._event_types):
-                if inspect.iscoroutinefunction(handler):
-                    return await handler(event)  # type: ignore[arg-type]
-                return handler(event)  # type: ignore[arg-type]
+                return await call_handler(handler, event)
             return None
 
         # Store mapping and add to observer system
@@ -529,9 +528,7 @@ class AsyncIteratorExecutor[**P, T]:
             # Create filtered handler wrapper
             async def filtered_handler(event: T) -> Any:
                 if event_filter(event):
-                    if inspect.iscoroutinefunction(handler):
-                        return await handler(event)
-                    return handler(event)
+                    return await call_handler(handler, event)
                 return None
 
             # Store with a special key for lambda filters
