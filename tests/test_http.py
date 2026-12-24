@@ -635,6 +635,20 @@ async def test_session_with_other_cache_options_uses_own_client(
     assert server.connections == 2  # noqa: PLR2004
 
 
+async def test_other_cache_options_keep_base_url_and_headers(
+    server_url: str, httpx_flavour: str, tmp_path: Path
+) -> None:
+    """The own client of such a call is set up like the session, except for the cache."""
+    async with anyenv.http_session(base_url=server_url, headers={"X-Token": "secret"}):
+        for url in ("/headers", f"{server_url}/headers"):
+            sent = await anyenv.get_json(url, cache=True, cache_dir=tmp_path)
+            assert sent["X-Token"] == "secret"
+        # As through the session itself, its headers don't leave the base_url.
+        other = server_url.replace("127.0.0.1", "localhost")
+        sent = await anyenv.get_json(f"{other}/headers", cache=True, cache_dir=tmp_path)
+        assert "X-Token" not in sent
+
+
 # Pyodide
 
 

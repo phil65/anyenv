@@ -85,6 +85,9 @@ def test_cache_settings_parse_ttl_and_dir(tmp_path: Path) -> None:
     assert settings.directory == tmp_path
     assert settings.ttl == 7 * 24 * 3600
     assert CacheSettings.create(True).ttl == 3600  # noqa: PLR2004
+    # Zero seconds is a TTL, not a request for the default.
+    assert CacheSettings.create(True, cache_ttl=0).ttl == 0
+    assert CacheSettings.create(True, cache_ttl="0s").ttl == 0
 
 
 async def test_repeated_requests_hit_cache(httpx_flavour: str, url: str, tmp_path: Path) -> None:
@@ -267,6 +270,25 @@ async def test_memory_cache_backend(
             await session.get(path)
     assert HITS[path] == 2  # noqa: PLR2004
     assert list(tmp_path.iterdir()) == []
+
+
+async def test_other_options_come_from_the_session(url: str, tmp_path: Path) -> None:
+    """A call with only another TTL still caches, in the session's directory."""
+    async with anyenv.http_session(cache=True, cache_dir=tmp_path):
+        for _ in range(3):
+            assert await anyenv.get_bytes(url, cache_ttl="1d") == BODY
+        assert _hits(url) == 1
+        assert await anyenv.get_bytes(url) == BODY  # the same database
+    assert _hits(url) == 1
+
+
+async def test_cache_dir_inside_a_memory_session(url: str, tmp_path: Path) -> None:
+    """A call that names a directory caches there, also if the session caches in memory."""
+    async with anyenv.http_session(cache=True, cache_backend="memory"):
+        for _ in range(2):
+            await anyenv.get_bytes(url, cache_dir=tmp_path)
+    assert _hits(url) == 1
+    assert (tmp_path / CACHE_DB_NAME).exists()
 
 
 @pytest.mark.parametrize("auth_type", ["bearer", "header"])
