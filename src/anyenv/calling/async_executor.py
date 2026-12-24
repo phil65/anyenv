@@ -49,14 +49,31 @@ def _keep_alive[TaskT: asyncio.Task[Any]](task: TaskT) -> TaskT:
     return task
 
 
-def _bound_cache(instance: Any) -> dict[int, Any]:
-    """The instance's cache of bound executors, created once even across threads."""
-    cache = getattr(instance, "_async_executor_cache", None)
-    if cache is None:
+class _BoundCache(dict[int, Any]):
+    """The bound executors of one object (its ``owner``)."""
+
+    __slots__ = ("owner",)
+
+    def __init__(self, owner: Any = None) -> None:
+        self.owner = owner
+
+    def __reduce__(self) -> tuple[type[_BoundCache], tuple[()]]:
+        # A deep-copied or unpickled object starts without bound executors, too.
+        return _BoundCache, ()
+
+
+def _bound_cache(instance: Any) -> _BoundCache:
+    """The instance's cache of bound executors, created once even across threads.
+
+    ``copy.copy()`` also copies the reference to the original's cache: an object whose
+    cache has another owner gets one of its own.
+    """
+    cache: _BoundCache | None = getattr(instance, "_async_executor_cache", None)
+    if cache is None or cache.owner is not instance:
         with _cache_lock:
             cache = getattr(instance, "_async_executor_cache", None)
-            if cache is None:
-                cache = {}
+            if cache is None or cache.owner is not instance:
+                cache = _BoundCache(instance)
                 instance._async_executor_cache = cache  # noqa: SLF001
     return cache
 
@@ -338,6 +355,8 @@ class AsyncExecutor[**P, T]:
 
     def __getattr__(self, name: str) -> Any:
         """Delegate attribute access to the wrapped function."""
+        if name == "_func":  # not set yet, while the executor itself is being copied
+            raise AttributeError(name)
         return getattr(self._func, name)
 
 
@@ -585,6 +604,8 @@ class AsyncIteratorExecutor[**P, T]:
 
     def __getattr__(self, name: str) -> Any:
         """Delegate attribute access to the wrapped function."""
+        if name == "_func":  # not set yet, while the executor itself is being copied
+            raise AttributeError(name)
         return getattr(self._func, name)
 
 
