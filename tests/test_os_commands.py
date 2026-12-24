@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 from typing import TYPE_CHECKING
 
@@ -191,14 +192,26 @@ def test_file_info_command(provider: OSCommandProvider, test_file: Path):
 
     # Execute command
     output, exit_code = run_command(cmd)
+    assert exit_code == 0
 
-    if exit_code == 0:  # Only test if command succeeded
-        # Parse result
-        result = provider.get_command("file_info").parse_command(output, str(test_file))
-        assert result.name == test_file.name
-        assert result.path == str(test_file)
-        assert result.type == "file"
-        assert result.size >= 0
+    # Parse result
+    result = provider.get_command("file_info").parse_command(output, str(test_file))
+    assert result.name == test_file.name
+    assert result.path == str(test_file)
+    assert result.type == "file"
+    assert result.size == test_file.stat().st_size
+    if sys.platform == "win32":  # `ls` gives no exact time
+        assert result.mtime == int(test_file.stat().st_mtime)
+
+
+def test_windows_file_info_prints_unix_time():
+    """The timestamp has the unit of `FileInfo.mtime` (and is no Int32)."""
+    cmd = get_os_command_provider("Windows").get_command("file_info")
+    script = script_of(cmd.create_command("a"))
+    assert "ToUnixTimeSeconds()" in script
+    assert "[int]" not in script
+    info = cmd.parse_command("a||5||FileInfo||1798148161\r\n", "a")
+    assert (info.size, info.mtime) == (5, 1798148161)
 
 
 def test_remove_path_command(provider: OSCommandProvider, temp_dir: Path):
