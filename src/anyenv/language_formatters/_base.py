@@ -84,7 +84,7 @@ class LanguageFormatter(ABC):
             result = await env.execute_command(shlex.join(cmd))
             return (
                 result.success,
-                result.stdout or str(result.result) if result.result else "",
+                result.stdout or (str(result.result) if result.result else ""),
                 result.stderr or result.error or "",
                 result.duration,
                 result.error_type,
