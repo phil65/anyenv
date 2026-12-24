@@ -22,8 +22,9 @@ class JustRunner(TaskRunner):
     logo: ClassVar[str | None] = None
 
     # Pattern for recipe definitions: recipe_name arg1 arg2:
+    # (not `name := ...`, also after keywords: `set`, `export`, `alias`)
     _RECIPE_PATTERN: ClassVar[re.Pattern[str]] = re.compile(
-        r"^(@)?([a-zA-Z_][a-zA-Z0-9_-]*)\s*[^:]*:"
+        r"^(?!(?:[\w-]+\s+)*[\w-]+\s*:=)(@)?([a-zA-Z_][a-zA-Z0-9_-]*)\s*[^:]*:"
     )
     # Pattern for comment directly above recipe (used as description)
     _COMMENT_PATTERN: ClassVar[re.Pattern[str]] = re.compile(r"^#\s*(.*)$")
