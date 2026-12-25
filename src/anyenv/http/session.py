@@ -14,6 +14,7 @@ from dataclasses import dataclass
 import inspect
 import logging
 import pathlib
+import re
 import sys
 from typing import TYPE_CHECKING, Any, Self, Unpack, assert_never
 
@@ -90,7 +91,7 @@ def parse_ttl(cache_ttl: int | str | None) -> int:
 
 
 def _is_absolute(url: str) -> bool:
-    return "://" in url.split("?", 1)[0]
+    return re.match(r"[a-zA-Z][a-zA-Z0-9+.-]*://", url) is not None
 
 
 # Request extension: (origin, header names) of headers that must not leave that origin.
