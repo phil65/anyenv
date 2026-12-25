@@ -41,6 +41,24 @@ def _extract_rtoml_error_info(exc: Exception) -> tuple[str, int | None, int | No
     return msg, line, column
 
 
+def _reject_none(data: Any) -> None:
+    """Raise for a None in data, which rtoml would write as the string "null".
+
+    (Its ``none_value=None`` leaves the key out instead. It serializes no other containers.)
+    """
+    match data:
+        case None:
+            msg = "TOML has no null value"
+            raise TypeError(msg)
+        case dict():
+            for key, value in data.items():
+                _reject_none(key)
+                _reject_none(value)
+        case list() | tuple():
+            for item in data:
+                _reject_none(item)
+
+
 class RtomlProvider(TomlProviderBase):
     """RTOML implementation of the TOML provider interface."""
 
@@ -89,6 +107,7 @@ class RtomlProvider(TomlProviderBase):
         import rtoml
 
         try:
+            _reject_none(data)
             return rtoml.dumps(data, pretty=pretty)
         except Exception as exc:
             error_msg = f"Cannot serialize to TOML: {exc}"

@@ -239,6 +239,16 @@ def test_toml_unserializable_raises_toml_dump_error(backend: TomlBackend) -> Non
         _toml_provider(backend).dump_toml({"a": object()})
 
 
+@pytest.mark.parametrize("backend", TOML_WRITERS)
+@pytest.mark.parametrize(
+    "data", [{"a": None}, {"a": {"b": [1, None]}}, {"a": [{"b": None}]}, {"a": {None: 1}}]
+)
+def test_toml_none_raises_toml_dump_error(backend: TomlBackend, data: object) -> None:
+    """TOML has no null: a None is an error, not a missing key or the string "null"."""
+    with pytest.raises(TomlDumpError):
+        _toml_provider(backend).dump_toml(data)
+
+
 @pytest.mark.parametrize("data", [{1: "int key"}, [1, 2], "text"])
 def test_tomli_w_invalid_documents_raise_toml_dump_error(data: object) -> None:
     """The tomllib backend's writer (tomli-w) raises TomlDumpError, not its own errors."""

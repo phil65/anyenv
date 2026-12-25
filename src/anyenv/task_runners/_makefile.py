@@ -24,12 +24,15 @@ class MakefileRunner(TaskRunner):
         "Official_gnu.svg/2048px-Official_gnu.svg.png"
     )
 
+    # A target's colon does not start an assignment (`:=`, `::=`, `:::=`); `::` is a rule.
     # Pattern for targets with ## comments (common convention)
     _HELP_PATTERN: ClassVar[re.Pattern[str]] = re.compile(
-        r"^([a-zA-Z_][a-zA-Z0-9_-]*)\s*:.*?##\s*(.*)$"
+        r"^([a-zA-Z_][a-zA-Z0-9_-]*)\s*:(?!:{0,2}=).*?##\s*(.*)$"
     )
     # Pattern for simple targets (without help text)
-    _TARGET_PATTERN: ClassVar[re.Pattern[str]] = re.compile(r"^([a-zA-Z_][a-zA-Z0-9_-]*)\s*:")
+    _TARGET_PATTERN: ClassVar[re.Pattern[str]] = re.compile(
+        r"^([a-zA-Z_][a-zA-Z0-9_-]*)\s*:(?!:{0,2}=)"
+    )
     # Pattern for .PHONY declarations
     _PHONY_PATTERN: ClassVar[re.Pattern[str]] = re.compile(r"^\.PHONY\s*:\s*(.+)$")
 
