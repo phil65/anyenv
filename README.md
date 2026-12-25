@@ -70,7 +70,7 @@ blob = await anyenv.get_bytes("https://example.com/image.png")
 response = await anyenv.post("https://api.example.com/create", json={"name": "test"})
 result = await anyenv.post_json("https://api.example.com/api", {"key": "value"})
 
-# Downloads (written to <path>.part, renamed when complete)
+# Downloads (written to <path>.<random>.part, renamed when complete)
 await anyenv.download("https://example.com/file.zip", "file.zip", progress_callback=print)
 
 # Authentication: bearer (default), basic, a header or a query parameter

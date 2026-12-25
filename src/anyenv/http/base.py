@@ -5,6 +5,7 @@ import contextlib
 import os
 import pathlib
 from typing import TYPE_CHECKING, Any, Literal, NotRequired, TypedDict
+import uuid
 
 
 if TYPE_CHECKING:
@@ -25,13 +26,15 @@ DEFAULT_TTL = 3600
 def open_download_target(path: str | os.PathLike[str]) -> Generator[BinaryIO]:
     """Open a download's target for writing, replacing it only on success.
 
-    Writes go to ``<path>.part``, renamed onto the path when the block completes;
-    on an error the part file is removed and an existing file stays as it was.
+    Writes go to a ``<path>.<random>.part``, renamed onto the path when the block
+    completes; on an error the part file is removed and an existing file stays as it was.
+    Each download has a part file of its own, so several to the same path don't mix.
     """
     target = pathlib.Path(path)
-    part = target.with_name(f"{target.name}.part")
+    # Shortened: the target's name may be as long as the file system allows (255 bytes).
+    part = target.with_name(f"{target.name[:50]}.{uuid.uuid4().hex[:8]}.part")
     try:
-        with part.open("wb") as f:
+        with part.open("xb") as f:
             yield f
         part.replace(target)
     except BaseException:

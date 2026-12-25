@@ -50,7 +50,7 @@ async def request(
     Args:
         method: HTTP method to use
         url: URL to request (relative URLs resolve against the session's base_url)
-        params: Query parameters
+        params: Query parameters, added to those in the URL (or replacing them)
         headers: Request headers
         json: JSON body
         data: Form data or raw body
@@ -168,7 +168,7 @@ async def download(
     cache_dir: StrPath | None = None,
     cache_ttl: int | str | None = None,
 ) -> None:
-    """Download a file, written to ``<path>.part`` and renamed once complete.
+    """Download a file, written to ``<path>.<random>.part`` and renamed once complete.
 
     In httpx the read timeout applies per read (not to the whole download), so
     large downloads keep working as long as data keeps arriving.
