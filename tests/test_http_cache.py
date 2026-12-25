@@ -38,6 +38,12 @@ class _Handler(BaseHTTPRequestHandler):
         body = BODY
         if path == "/echo":
             body = f"{self.headers.get('Authorization')} {self.headers.get('X-API-Key')}".encode()
+        if path.startswith("/redirect/"):
+            self.send_response(302)
+            self.send_header("Location", self.path.removeprefix("/redirect"))
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         # Like many APIs: tell clients not to cache. anyenv caches anyway.
@@ -289,6 +295,33 @@ async def test_cache_dir_inside_a_memory_session(url: str, tmp_path: Path) -> No
             await anyenv.get_bytes(url, cache_dir=tmp_path)
     assert _hits(url) == 1
     assert (tmp_path / CACHE_DB_NAME).exists()
+
+
+@pytest.mark.parametrize("hops", [1, 2])
+@pytest.mark.parametrize("path", ["/plain", "/gzip"])
+async def test_cached_response_keeps_its_final_url(
+    httpx_flavour: str, server_url: str, tmp_path: Path, path: str, hops: int
+) -> None:
+    """After redirects, a cached response has the same URL as the first one."""
+    query = f"?test={httpx_flavour}{hops}&q=a%20b"
+    url = f"{server_url}{'/redirect' * hops}{path}{query}"
+    for _ in range(3):
+        response = await anyenv.get(url, cache=True, cache_dir=tmp_path)
+        assert response.url == f"{server_url}{path}{query}"
+        assert response.content == BODY
+    assert _hits(url) == _hits(f"{server_url}{path}{query}") == 1
+    # The target has an entry of its own.
+    response = await anyenv.get(f"{server_url}{path}{query}", cache=True, cache_dir=tmp_path)
+    assert "x-anyenv-url" not in response.headers
+
+
+async def test_cached_final_url_has_no_signature(server_url: str, tmp_path: Path) -> None:
+    """A signature is for one request, so it is not stored."""
+    query = "?test=signed&X-Amz-Date=1&sig=abc&key_id=2&page=3&monkey=4"
+    for expected in (query, "?test=signed&key_id=2&page=3&monkey=4"):
+        url = f"{server_url}/redirect/plain{query}"
+        response = await anyenv.get(url, cache=True, cache_dir=tmp_path)
+        assert response.url == f"{server_url}/plain{expected}"
 
 
 @pytest.mark.parametrize("auth_type", ["bearer", "header"])
