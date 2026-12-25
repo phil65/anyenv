@@ -11,8 +11,6 @@ from anyenv.task_runners._base import TaskInfo, TaskRunner
 if TYPE_CHECKING:
     from fsspec.asyn import AsyncFileSystem  # type: ignore[import-untyped]
 
-_ALIAS_PATTERN = re.compile(r"^([a-zA-Z_][a-zA-Z0-9_-]*)\s*=\s*(.+)$")
-
 
 @dataclass
 class CargoRunner(TaskRunner):
@@ -38,7 +36,7 @@ class CargoRunner(TaskRunner):
             try:
                 if await fs._isfile(filepath):  # noqa: SLF001
                     content = await self._read_file(fs, filepath)
-                    if "[alias]" in content:
+                    if _parse_cargo_config(content):
                         return True
             except Exception:  # noqa: BLE001
                 pass
@@ -109,30 +107,23 @@ class CargoRunner(TaskRunner):
 
 def _parse_cargo_config(content: str) -> list[TaskInfo]:
     """Parse cargo config TOML to extract aliases."""
-    tasks: list[TaskInfo] = []
-    in_alias_section = False
-    for line in content.splitlines():
-        stripped = line.strip()
-        # Skip empty lines and comments
-        if not stripped or stripped.startswith("#"):
-            continue
-        # Track section headers
-        if stripped.startswith("["):
-            in_alias_section = stripped == "[alias]"
-            continue
-        if not in_alias_section:
-            continue
-        if match := _ALIAS_PATTERN.match(stripped):
-            alias_name, alias_value = match.groups()
-            # Parse the command (could be string or array)
-            description = alias_value.strip().strip('"').strip("'")
-            # Handle array format: ["test", "--all"]
-            if description.startswith("["):
-                description = description.strip("[]").replace('"', "").replace("'", "")
-                description = " ".join(p.strip() for p in description.split(","))
-            tasks.append(TaskInfo(name=alias_name, description=f"cargo {description}"))
+    from anyenv.toml_tools import TomlLoadError, load_toml
 
-    return tasks
+    try:
+        aliases = load_toml(content).get("alias")
+    except TomlLoadError:
+        return []
+    if not isinstance(aliases, dict):
+        return []
+    return [
+        TaskInfo(
+            name=name,
+            # A string or a list: ["test", "--all"]
+            description=" ".join(["cargo", *([cmd] if isinstance(cmd, str) else map(str, cmd))]),
+        )
+        for name, cmd in aliases.items()
+        if isinstance(cmd, str | list)
+    ]
 
 
 def _parse_xtask_main(content: str) -> list[TaskInfo]:

@@ -26,6 +26,12 @@ class JustRunner(TaskRunner):
     _RECIPE_PATTERN: ClassVar[re.Pattern[str]] = re.compile(
         r"^(?!(?:[\w-]+\s+)*[\w-]+\s*:=)(@)?([a-zA-Z_][a-zA-Z0-9_-]*)\s*[^:]*:"
     )
+    # `mod name 'path'` and `import 'path'`, also with ?. A recipe with such a name has a
+    # colon outside of quotes.
+    _MODULE_PATTERN: ClassVar[re.Pattern[str]] = re.compile(
+        r"""^(mod|import)\??\s+([^:'"#]|'[^']*'|"[^"]*")*(#.*)?$"""
+    )
+
     # Pattern for comment directly above recipe (used as description)
     _COMMENT_PATTERN: ClassVar[re.Pattern[str]] = re.compile(r"^#\s*(.*)$")
     # Pattern for [doc('...')] attribute
@@ -46,6 +52,7 @@ class JustRunner(TaskRunner):
         lines = content.splitlines()
         pending_comment: str | None = None
         pending_doc: str | None = None
+        private = False
 
         for line in lines:
             stripped = line.rstrip()
@@ -65,12 +72,23 @@ class JustRunner(TaskRunner):
                 pending_comment = comment_match.group(1).strip()
                 continue
 
+            # Other attributes: [private], [no-cd, private], [group('ci')]
+            if stripped.startswith("["):
+                private = private or bool(re.search(r"[\[,]\s*private\s*[,\]]", stripped))
+                continue
+
+            if self._MODULE_PATTERN.match(stripped):
+                pending_comment = pending_doc = None
+                private = False
+                continue
+
             # Check for recipe definition
             if recipe_match := self._RECIPE_PATTERN.match(stripped):
                 recipe_name = recipe_match.group(2)
 
                 # Skip private recipes (prefixed with _)
-                if recipe_name.startswith("_"):
+                if recipe_name.startswith("_") or private:
+                    private = False
                     pending_comment = None
                     pending_doc = None
                     continue
@@ -83,9 +101,10 @@ class JustRunner(TaskRunner):
                 pending_doc = None
                 continue
 
-            # Any other line resets pending comment/doc
+            # Any other line resets pending comment and attributes
             pending_comment = None
             pending_doc = None
+            private = False
 
         return sorted(tasks, key=lambda t: t.name)
 

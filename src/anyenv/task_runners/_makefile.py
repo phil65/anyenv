@@ -27,11 +27,11 @@ class MakefileRunner(TaskRunner):
     # A target's colon does not start an assignment (`:=`, `::=`, `:::=`); `::` is a rule.
     # Pattern for targets with ## comments (common convention)
     _HELP_PATTERN: ClassVar[re.Pattern[str]] = re.compile(
-        r"^([a-zA-Z_][a-zA-Z0-9_-]*)\s*:(?!:{0,2}=).*?##\s*(.*)$"
+        r"^([\w./-]+(?:\s+[\w./-]+)*)\s*:(?!:{0,2}=).*?##\s*(.*)$"
     )
     # Pattern for simple targets (without help text)
     _TARGET_PATTERN: ClassVar[re.Pattern[str]] = re.compile(
-        r"^([a-zA-Z_][a-zA-Z0-9_-]*)\s*:(?!:{0,2}=)"
+        r"^([\w./-]+(?:\s+[\w./-]+)*)\s*:(?!:{0,2}=)"
     )
     # Pattern for .PHONY declarations
     _PHONY_PATTERN: ClassVar[re.Pattern[str]] = re.compile(r"^\.PHONY\s*:\s*(.+)$")
@@ -54,7 +54,7 @@ class MakefileRunner(TaskRunner):
         tasks: dict[str, TaskInfo] = {}
         phony_targets: set[str] = set()
 
-        for line in content.splitlines():
+        for line in content.replace("\\\n", " ").splitlines():  # joined continuation lines
             line = line.rstrip()
 
             # Skip empty lines and comments
@@ -70,16 +70,21 @@ class MakefileRunner(TaskRunner):
             # Try to match target with ## help comment first
             if help_match := self._HELP_PATTERN.match(line):
                 target, description = help_match.groups()
-                if not target.startswith("."):
-                    tasks[target] = TaskInfo(name=target, description=description.strip())
+                for name in target.split():
+                    tasks[name] = TaskInfo(name=name, description=description.strip())
                 continue
 
             # Match simple targets
             if target_match := self._TARGET_PATTERN.match(line):
-                target = target_match.group(1)
-                # Skip internal targets (starting with .) and already found ones
-                if not target.startswith(".") and target not in tasks:
-                    tasks[target] = TaskInfo(name=target)
+                for name in target_match.group(1).split():
+                    tasks.setdefault(name, TaskInfo(name=name))
+
+        # Internal targets (.SUFFIXES), and files (main.o, out/app) unless declared .PHONY
+        tasks = {
+            name: task
+            for name, task in tasks.items()
+            if not name.startswith(".") and (name in phony_targets or not re.search(r"[./]", name))
+        }
 
         # Sort: .PHONY targets first, then alphabetically
         def sort_key(item: tuple[str, TaskInfo]) -> tuple[int, str]:

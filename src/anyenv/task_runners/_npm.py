@@ -131,8 +131,8 @@ class PackageJsonRunner(TaskRunner):
         base_cmd = MANAGER_RUN_CMD.get(package_manager, ["npm", "run"])
         cmd = [*base_cmd, task_name]
         if args:
-            # npm/pnpm/yarn need -- to pass args, bun doesn't
-            if package_manager != "bun":
+            # Only npm needs --: pnpm and yarn >= 2 pass it on to the script.
+            if package_manager == "npm":
                 cmd.append("--")
             cmd.extend(args)
         return cmd
