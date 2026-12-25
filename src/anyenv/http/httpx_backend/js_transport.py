@@ -1,5 +1,6 @@
 """Pyodide fetch-based transport for httpx (used when running under Pyodide)."""
 
+import asyncio
 import functools
 from typing import Any
 
@@ -13,11 +14,14 @@ _BODYLESS_METHODS = frozenset({"GET", "HEAD"})
 
 
 def _request_timeout(request: Any) -> float | None:
-    """Return a fetch timeout in seconds from httpx request extensions, if set."""
+    """The read timeout of a request in seconds, if set.
+
+    The others can't be told apart with fetch(): connecting is part of waiting for the
+    answer.
+    """
     timeout = request.extensions.get("timeout")
     if isinstance(timeout, dict):
-        values = [v for v in timeout.values() if isinstance(v, (int, float)) and v >= 0]
-        return float(min(values)) if values else None
+        timeout = timeout.get("read")
     if isinstance(timeout, (int, float)) and timeout >= 0:
         return float(timeout)
     return None
@@ -54,17 +58,30 @@ def get_js_transport_class(httpx_name: str | None = None) -> type[Any]:
             }
             if body and request.method.upper() not in _BODYLESS_METHODS:
                 options["body"] = body
-            if (
-                (timeout := _request_timeout(request)) is not None
-                and (abort_signal := getattr(js, "AbortSignal", None)) is not None
-                and hasattr(abort_signal, "timeout")
-            ):
-                options["signal"] = abort_signal.timeout(round(timeout * 1000))
+            timeout = _request_timeout(request)
+            controller = js.AbortController.new()
+            options["signal"] = controller.signal
+
+            async def limited(promise: Any) -> Any:
+                """Await a step of the request; it may take as long as the timeout."""
+                if timeout is None:
+                    return await promise
+                reason = js.DOMException.new(f"no data for {timeout:g} s", "TimeoutError")
+                timer = asyncio.get_running_loop().call_later(timeout, controller.abort, reason)
+                try:
+                    return await promise
+                finally:
+                    timer.cancel()
+
             try:
-                fetch_response = await js.fetch(
-                    str(request.url), to_js(options, dict_converter=js.Object.fromEntries)
+                fetch_response = await limited(
+                    js.fetch(str(request.url), to_js(options, dict_converter=js.Object.fromEntries))
                 )
-                buffer = await fetch_response.arrayBuffer()
+                content = bytearray()
+                if body_stream := fetch_response.body:  # null for 204, 304 and HEAD
+                    reader = body_stream.getReader()
+                    while not (chunk := await limited(reader.read())).done:
+                        content += chunk.value.to_bytes()
             except Exception as exc:  # JsException: network error, CORS, timeout, abort
                 if getattr(exc, "name", None) == "TimeoutError":
                     raise httpx_mod.TimeoutException(str(exc), request=request) from exc
@@ -80,7 +97,7 @@ def get_js_transport_class(httpx_name: str | None = None) -> type[Any]:
             return httpx_mod.Response(
                 status_code=fetch_response.status,
                 headers=headers,
-                content=buffer.to_bytes(),
+                content=bytes(content),
                 request=request,
                 extensions=extensions,
             )

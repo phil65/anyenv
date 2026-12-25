@@ -1,15 +1,19 @@
 """Tests for the HTTP helpers and sessions against a local server."""
 
 import asyncio
+import contextlib
+import gzip
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import sys
 import threading
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import pytest
 
 import anyenv
+from anyenv.http.base import open_download_target
 from anyenv.http.exceptions import RequestError, ResponseError
 
 
@@ -74,6 +78,13 @@ class _Handler(BaseHTTPRequestHandler):
                 self.wfile.write(b"ok")
             case "/file":
                 self._send(200, PAYLOAD, "application/octet-stream")
+            case "/compressed":
+                body = gzip.compress(PAYLOAD)
+                self.send_response(200)
+                self.send_header("Content-Encoding", "gzip")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
             case "/truncated":
                 # Promises more than it sends, then closes the connection.
                 self.send_response(200)
@@ -337,6 +348,50 @@ async def test_query_auth(server: _Server, server_url: str) -> None:
     assert server.requests[-1]["path"] == "/json?a=1&api_key=k"
 
 
+@pytest.mark.parametrize(
+    ("url", "options", "path"),
+    [
+        ("/json?q=a%20b&page=2", {}, "/json?q=a%20b&page=2"),
+        ("/json?q=a%20b&page=2", {"params": {}}, "/json?q=a%20b&page=2"),
+        ("/json?q=a&page=2", {"params": {"limit": 5}}, "/json?q=a&page=2&limit=5"),
+        ("/json?q=a&page=2", {"params": {"page": 3}}, "/json?q=a&page=3"),
+        ("/json?q=a&q=b", {"params": {"x": ["1", "2"]}}, "/json?q=a&q=b&x=1&x=2"),
+        ("/json?q=a", {"api_key": "k", "auth_type": "query"}, "/json?q=a&api_key=k"),
+        ("/json?q=a#top", {"params": {"b": 1}}, "/json?q=a&b=1"),
+    ],
+)
+async def test_parameters_are_added_to_the_query(
+    server: _Server,
+    server_url: str,
+    httpx_flavour: str,
+    url: str,
+    options: dict[str, Any],
+    path: str,
+) -> None:
+    """The query of the URL is kept."""
+    await anyenv.get(f"{server_url}{url}", **options)
+    async with anyenv.http_session(base_url=server_url) as session:
+        await session.get(url, **options)
+    assert [request["path"] for request in server.requests] == [path, path]
+
+
+@pytest.mark.parametrize("url", ["http://localhost:99999/", "http://[::1/", "http://a\nb/"])
+async def test_invalid_url_is_a_request_error(httpx_flavour: str, tmp_path: Path, url: str) -> None:
+    """Like all other failed requests."""
+    with pytest.raises(RequestError, match="Invalid URL: "):
+        await anyenv.get(url)
+    with pytest.raises(RequestError, match="Invalid URL: "):
+        await anyenv.download(url, tmp_path / "file")
+
+
+async def test_timeout_has_a_message(server_url: str, httpx_flavour: str, tmp_path: Path) -> None:
+    """The text of httpx's timeouts is empty."""
+    with pytest.raises(RequestError, match="Request failed: ReadTimeout"):
+        await anyenv.get(f"{server_url}/hang", timeout=0.05)
+    with pytest.raises(RequestError, match="Download failed: ReadTimeout"):
+        await anyenv.download(f"{server_url}/hang", tmp_path / "file", timeout=0.05)
+
+
 async def test_download(server_url: str, httpx_flavour: str, tmp_path: Path) -> None:
     """Streaming download writes file and reports progress (sync and async callbacks)."""
     target = tmp_path / "file.bin"
@@ -351,6 +406,37 @@ async def test_download(server_url: str, httpx_flavour: str, tmp_path: Path) -> 
     target.unlink()
     anyenv.download_sync(f"{server_url}/file", target, progress_callback=lambda c, t: None)
     assert target.read_bytes() == PAYLOAD
+
+
+async def test_progress_of_a_compressed_download(
+    server_url: str, httpx_flavour: str, tmp_path: Path
+) -> None:
+    """Both numbers are sizes as sent."""
+    target = tmp_path / "file.bin"
+    progress: list[tuple[int, int]] = []
+    await anyenv.download(
+        f"{server_url}/compressed", target, progress_callback=lambda *args: progress.append(args)
+    )
+    assert target.read_bytes() == PAYLOAD
+    size = len(gzip.compress(PAYLOAD))
+    assert progress[-1] == (size, size)
+
+
+def test_downloads_to_the_same_path_do_not_mix(tmp_path: Path) -> None:
+    """Each one writes a file of its own; the last one to finish wins."""
+    target = tmp_path / ("ä" * 120 + ".bin")
+    with open_download_target(target) as first:
+        first.write(b"fir")
+        with open_download_target(target) as second:
+            second.write(b"second")
+        assert target.read_bytes() == b"second"
+        with contextlib.suppress(ValueError), open_download_target(target) as third:
+            third.write(b"third")
+            raise ValueError("broken")
+        assert target.read_bytes() == b"second"
+        first.write(b"st")
+    assert target.read_bytes() == b"first"
+    assert [p.name for p in tmp_path.iterdir()] == [target.name]
 
 
 async def test_download_http_error_has_body(server_url: str, tmp_path: Path) -> None:
@@ -686,23 +772,46 @@ class _FakeJsResponse:
         self,
         status: int,
         headers: dict[str, str],
-        body: bytes,
+        body: bytes | None,
         *,
         status_text: str = "",
+        stuck: _FakeAbortController | None = None,
     ) -> None:
         self.status = status
         self.statusText = status_text
         self.headers = _FakeHeaders(headers)
-        self._body = body
+        self.body = _FakeBody(body, stuck) if body is not None else None
 
-    async def arrayBuffer(self) -> Any:  # noqa: N802
-        body = self._body
 
-        class Buffer:
-            def to_bytes(self) -> bytes:
-                return body
+class _FakeBody:
+    """A stream of single bytes; with `stuck` it never ends, until that is aborted."""
 
-        return Buffer()
+    def __init__(self, body: bytes, stuck: _FakeAbortController | None) -> None:
+        self._chunks = [bytes([byte]) for byte in body]
+        self._stuck = stuck
+
+    def getReader(self) -> _FakeBody:  # noqa: N802
+        return self
+
+    async def read(self) -> Any:
+        if self._chunks:
+            chunk = self._chunks.pop(0)
+            return SimpleNamespace(done=False, value=SimpleNamespace(to_bytes=lambda: chunk))
+        if self._stuck:
+            await self._stuck.wait()
+        return SimpleNamespace(done=True)
+
+
+class _FakeAbortController:
+    def __init__(self) -> None:
+        self.signal = self
+        self._aborted: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+
+    def abort(self, reason: Exception) -> None:
+        self._aborted.set_exception(reason)
+
+    async def wait(self) -> None:
+        await self._aborted
 
 
 class _FakeHeaders:
@@ -734,8 +843,11 @@ def fake_pyodide(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict[str, A
             msg = "TypeError: Failed to fetch"
             raise _FakeJsError(msg, name="TypeError")
         if url.endswith("/timeout"):
-            msg = "TimeoutError: signal timed out"
-            raise _FakeJsError(msg, name="TimeoutError")
+            await options["signal"].wait()
+        if url.endswith("/stuck"):
+            return _FakeJsResponse(200, {}, b"abc", stuck=options["signal"])
+        if url.endswith("/empty"):
+            return _FakeJsResponse(204, {}, None)
         if url.endswith("/not-found"):
             return _FakeJsResponse(
                 404,
@@ -764,8 +876,11 @@ def fake_pyodide(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict[str, A
 
     js = types.ModuleType("js")
     js.fetch = fetch  # type: ignore[attr-defined]
-    js.AbortSignal = types.SimpleNamespace(  # type: ignore[attr-defined]
-        timeout=lambda ms: {"abort_timeout_ms": ms}
+    js.AbortController = types.SimpleNamespace(  # type: ignore[attr-defined]
+        new=_FakeAbortController
+    )
+    js.DOMException = types.SimpleNamespace(  # type: ignore[attr-defined]
+        new=lambda message, name: _FakeJsError(message, name=name)
     )
     ffi = types.ModuleType("pyodide.ffi")
     ffi.to_js = lambda value, **kwargs: value  # type: ignore[attr-defined]
@@ -794,11 +909,7 @@ async def test_pyodide_uses_fetch_transport(
     assert options["redirect"] == "follow"
     assert options["headers"]["x-a"] == "1"
     assert "body" not in options  # fetch() refuses a body on GET
-    assert options["signal"] == {"abort_timeout_ms": 10000}
-
-    await anyenv.get("https://example.com/data", timeout=None)
-    _, options = fake_pyodide[-1]
-    assert "signal" not in options
+    assert (await anyenv.get("https://example.com/empty")).content == b""
 
     await anyenv.post("https://example.com/post", json={"a": 1})
     _, options = fake_pyodide[-1]
@@ -812,14 +923,39 @@ async def test_pyodide_uses_fetch_transport(
 async def test_pyodide_timeout_signal_and_error(
     fake_pyodide: list[tuple[str, dict[str, Any]]], httpx_flavour: str
 ) -> None:
-    """Pyodide forwards request timeout via AbortSignal.timeout and maps TimeoutError."""
-    await anyenv.get("https://example.com/data", timeout=2.5)
-    _, options = fake_pyodide[-1]
-    assert options["signal"] == {"abort_timeout_ms": 2500}
+    """No answer, or no more data, for the time of the timeout is a RequestError."""
+    for path in ("timeout", "stuck"):
+        with pytest.raises(RequestError, match=r"no data for 0\.01 s") as exc_info:
+            await anyenv.get(f"https://example.com/{path}", timeout=0.01)
+        assert type(exc_info.value.__cause__).__name__ == "TimeoutException"
 
-    with pytest.raises(RequestError) as exc_info:
-        await anyenv.get("https://example.com/timeout", timeout=0.1)
-    assert type(exc_info.value.__cause__).__name__ == "TimeoutException"
+
+@pytest.mark.parametrize(
+    ("options", "timeout"), [({}, 30), ({"timeout": 2.5}, 2.5), ({"timeout": None}, None)]
+)
+async def test_pyodide_timeout_applies_to_each_step(
+    fake_pyodide: list[tuple[str, dict[str, Any]]],
+    monkeypatch: pytest.MonkeyPatch,
+    options: dict[str, Any],
+    timeout: float | None,
+) -> None:
+    """The timer starts again for each chunk, so a long download is not stopped."""
+    loop = asyncio.get_running_loop()
+    timers: list[tuple[float, asyncio.TimerHandle]] = []
+    call_later = loop.call_later
+
+    def record(delay: float, callback: Any, *args: Any, **kwargs: Any) -> asyncio.TimerHandle:
+        handle = call_later(delay, callback, *args, **kwargs)
+        if getattr(callback, "__name__", "") == "abort":
+            assert all(timer.cancelled() for _, timer in timers)
+            timers.append((delay, handle))
+        return handle
+
+    monkeypatch.setattr(loop, "call_later", record)
+    body = (await anyenv.get("https://example.com/data", **options)).content
+    steps = 2 + len(body)  # the answer, one per byte, the end
+    assert [delay for delay, _ in timers] == ([timeout] * steps if timeout else [])
+    assert all(timer.cancelled() for _, timer in timers)
 
 
 async def test_pyodide_status_text_and_http_error(

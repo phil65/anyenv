@@ -52,7 +52,7 @@ pre-push hook (`prek install` sets up both).
 - Supported Pyodide version: **314.x** (Python 3.14; checked against 314.0.8). Older 0.x
   releases are not supported (`requires-python = ">=3.14"`).
 - Detection uses `sys.platform == "emscripten"`; HTTP goes through `httpx_backend/js_transport.py`
-  (`js.fetch`, `js.AbortSignal.timeout`, `pyodide.ffi.to_js`), and package installation uses
+  (`js.fetch`, `js.AbortController`, `pyodide.ffi.to_js`), and package installation uses
   `micropip`.
 - Try it in a browser using the Pyodide console (<https://pyodide.org/en/stable/console.html>):
 

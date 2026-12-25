@@ -285,6 +285,18 @@ class HttpSession:
         own = self.headers if self._under_base_url(url) else {}
         return header_middlewares.apply(url, _merge_headers(own, headers or {}))
 
+    def _parse(self, url: str) -> httpx.URL:
+        """The parsed URL; an invalid one raises the same error as a failed request."""
+        try:
+            parsed = self._httpx.URL(url)
+        except (self._httpx.InvalidURL, ValueError) as exc:
+            msg = f"Invalid URL: {exc}"
+            raise RequestError(msg) from exc
+        if parsed.port is not None and parsed.port > 65535:  # noqa: PLR2004
+            msg = f"Invalid URL: port {parsed.port}"
+            raise RequestError(msg)
+        return parsed
+
     def _origin_bound(self, url: str, *extra: str) -> dict[str, Any]:
         """Request extensions that keep the base_url's headers (and ``extra``) on url's origin.
 
@@ -309,10 +321,11 @@ class HttpSession:
         """Send a request; returns the response once its body is read.
 
         Raises:
-            RequestError: The request failed (connection, timeout)
+            RequestError: The request failed (connection, timeout, invalid URL)
             ResponseError: The response has a 4xx / 5xx status
         """
         url = self.resolve(url)
+        parsed = self._parse(url)
         headers, params = apply_auth(
             self._headers_for(url, options.get("headers")),
             options.get("params"),
@@ -321,6 +334,8 @@ class HttpSession:
             auth_username=options.get("auth_username"),
             auth_header_name=options.get("auth_header_name"),
         )
+        # httpx replaces the query of the URL with `params`: add them to it instead.
+        target = parsed.copy_merge_params(params) if params else url
         extra: dict[str, Any] = {}
         if "timeout" in options and options["timeout"] is not _UNSET:
             extra["timeout"] = options["timeout"]
@@ -334,8 +349,7 @@ class HttpSession:
         try:
             response = await self._client.request(
                 method,
-                url,
-                params=params,
+                target,
                 headers=headers,
                 json=json,
                 data=data,
@@ -343,7 +357,7 @@ class HttpSession:
                 **extra,
             )
         except self._httpx.RequestError as exc:
-            msg = f"Request failed: {exc!s}"
+            msg = f"Request failed: {str(exc) or type(exc).__name__}"
             raise RequestError(msg) from exc
         return check_response(HttpResponse(response))
 
@@ -406,13 +420,14 @@ class HttpSession:
         progress_callback: ProgressCallback | None = None,
         timeout: float | None = _UNSET,
     ) -> None:
-        """Stream a URL into a file (``<path>.part`` until complete).
+        """Stream a URL into a file (``<path>.<random>.part`` until complete).
 
         The read timeout applies per read (not to the whole download), so large
         downloads keep working as long as data keeps arriving; pass
         ``timeout=None`` to disable timeouts altogether.
         """
         url = self.resolve(url)
+        self._parse(url)
         extra: dict[str, Any] = {} if timeout is _UNSET else {"timeout": timeout}
         if bound := self._origin_bound(url):
             extra["extensions"] = bound
@@ -425,17 +440,20 @@ class HttpSession:
                     message = f"HTTP Error {response.status_code}"
                     raise ResponseError(message, HttpResponse(response))
                 total = int(response.headers.get("content-length", "0"))
-                current = 0
+                written = 0
                 with open_download_target(path) as f:
                     async for chunk in response.aiter_bytes():
                         f.write(chunk)
-                        current += len(chunk)
+                        written += len(chunk)
+                        # Like the total, the size as sent (a compressed body gets larger
+                        # in the file). 0 for a body httpx didn't download: Pyodide, cache.
+                        current = (response.num_bytes_downloaded if total else 0) or written
                         if progress_callback:
                             result = progress_callback(current, total)
                             if inspect.isawaitable(result):
                                 await result
         except self._httpx.RequestError as exc:
-            msg = f"Download failed: {exc!s}"
+            msg = f"Download failed: {str(exc) or type(exc).__name__}"
             raise RequestError(msg) from exc
 
 
