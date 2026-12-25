@@ -188,8 +188,13 @@ class MultiEventHandler[HandlerT: Callable[..., Any], Mode: ExecutionMode = Defa
 
     async def _execute_sequential(self, *args: Any, **kwargs: Any) -> list[Any]:
         """Execute handlers sequentially."""
-        # A copy: a handler may remove itself or others while it runs.
-        return [await handler(*args, **kwargs) for handler in tuple(self._wrapped_handlers)]
+        # A copy: a handler may remove itself or others while it runs. Those that were
+        # removed before their turn are not called any more.
+        return [
+            await handler(*args, **kwargs)
+            for handler in tuple(self._wrapped_handlers)
+            if handler in self._wrapped_handlers
+        ]
 
     async def _execute_parallel(self, *args: Any, **kwargs: Any) -> list[Any]:
         """Execute handlers in parallel using asyncio.gather."""

@@ -223,6 +223,10 @@ async def run_in_thread[T_Retval, *PosArgsT](
     )
 
 
+class _CallCancelledError(BaseException):
+    """A call ended with CancelledError by itself (a task group ignores that one)."""
+
+
 @overload
 async def call_and_gather[T](
     callables: Sequence[Callable[..., Awaitable[T]]],
@@ -270,7 +274,8 @@ async def call_and_gather[T](
     2. Per-callable mode: Different args/kwargs for each callable
 
     With or without a limit, a failure cancels the other calls (see `gather`); calls
-    that did not start yet never run.
+    that did not start yet never run. With a limit, a call that ends with a CancelledError
+    of its own counts as a failure, also with ``return_exceptions``.
 
     Args:
         callables: Sequence of callable objects that return awaitables
@@ -337,13 +342,21 @@ async def call_and_gather[T](
 
         async def limited(awaitable: Awaitable[T]) -> T:
             async with semaphore:
-                return await awaitable
+                try:
+                    return await awaitable
+                except asyncio.CancelledError as exc:
+                    task = asyncio.current_task()
+                    if task is not None and task.cancelling():
+                        raise  # by the task group, or from outside
+                    raise _CallCancelledError from exc
 
         awaitables = [limited(coro) for coro in coros]
     try:
         if return_exceptions:
             return await gather(*awaitables, return_exceptions=True)
         return await gather(*awaitables, return_exceptions=False)
+    except _CallCancelledError:
+        raise asyncio.CancelledError from None
     finally:
         # Close those that never started ("coroutine ... was never awaited").
         for awaitable in (*awaitables, *coros):

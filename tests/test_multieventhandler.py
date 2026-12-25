@@ -89,6 +89,24 @@ async def test_handler_may_remove_itself():
         assert log == ["once", "other"], mode
 
 
+async def test_handler_removed_before_its_turn_is_not_called():
+    """Sequential mode: a handler may remove a later one."""
+    log: list[str] = []
+
+    def first(x: int) -> str:
+        log.append("first")
+        manager.remove_handler(later)
+        return "first"
+
+    def later(x: int) -> str:
+        log.append("later")
+        return "later"
+
+    manager = MultiEventHandler([first, later], "sequential")
+    assert await manager(1) == ["first"]
+    assert log == ["first"]
+
+
 async def test_handler_task_error_is_logged():
     """Keeping a handler's task does not hide its exception."""
     logged: list[object] = []

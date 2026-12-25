@@ -99,6 +99,24 @@ async def test_call_and_gather_cancelled_before_the_calls_start(limit: int | Non
     assert [inspect.getcoroutinestate(c) for c in coros] == [inspect.CORO_CLOSED] * 3
 
 
+@pytest.mark.parametrize("return_exceptions", [False, True])
+async def test_call_and_gather_limit_raises_when_a_call_was_cancelled(return_exceptions: bool):
+    """Its result is missing: that is not reported as None."""
+    coros: list[Coroutine[Any, Any, Any]] = []
+
+    async def cancelled() -> int:
+        raise asyncio.CancelledError
+
+    def waiting() -> Coroutine[Any, Any, Any]:
+        coros.append(asyncio.Event().wait())
+        return coros[-1]
+
+    calls = [cancelled, waiting, waiting]
+    with pytest.raises(asyncio.CancelledError):
+        await anyenv.call_and_gather(calls, return_exceptions=return_exceptions, limit=2)
+    assert [inspect.getcoroutinestate(c) for c in coros] == [inspect.CORO_CLOSED] * 2
+
+
 async def test_call_and_gather_limit():
     """At most ``limit`` calls run at once; the results keep the order of the calls."""
     running = peak = 0

@@ -52,11 +52,14 @@ class BoundSignal[*Ts]:
 
     async def emit(self, *args: *Ts) -> None:
         """Emit signal, call all handlers sequentially."""
-        # Copies: a callback may disconnect itself or others while it runs.
+        # Copies: a callback may disconnect itself or others while it runs. Those that were
+        # disconnected before their turn are not called any more.
         for callback in tuple(self._sync_callbacks):
-            await call_handler(callback, *args)
+            if callback in self._sync_callbacks:
+                await call_handler(callback, *args)
         for callback in tuple(self._async_callbacks):
-            await callback(*args)
+            if callback in self._async_callbacks:
+                await callback(*args)
 
     def emit_bg(self, *args: *Ts) -> list[asyncio.Task[Any]]:
         """Emit signal, create tasks for all handlers (fire-and-forget)."""

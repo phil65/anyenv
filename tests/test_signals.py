@@ -54,6 +54,33 @@ async def test_callback_may_disconnect_itself(is_async: bool):
     assert log == [("once", 1), ("other", 1), ("other", 2)]
 
 
+@pytest.mark.parametrize("is_async", [False, True])
+async def test_callback_disconnected_during_emit_is_not_called(is_async: bool):
+    """A callback may disconnect a later one, also for the event being emitted."""
+    model = Model()
+    log: list[str] = []
+
+    def later(value: int) -> None:
+        log.append("later")
+
+    async def later_async(value: int) -> None:
+        later(value)
+
+    connected = later_async if is_async else later
+
+    def first(value: int) -> None:
+        log.append("first")
+        model.changed.disconnect(connected)
+
+    async def first_async(value: int) -> None:
+        first(value)
+
+    model.changed.connect(first_async if is_async else first)
+    model.changed.connect(connected)
+    await model.changed.emit(1)
+    assert log == ["first"]
+
+
 async def test_object_with_async_call_is_awaited():
     """`emit` and `emit_bg` run the body of an async ``__call__``."""
     model, handler = Model(), AsyncHandler()
