@@ -5,6 +5,7 @@ from typing import Literal
 
 from ._quoting import powershell, ps_literal, sh_path
 from .base import FileInfoCommand
+from .list_directory import without_device_number
 from .models import FileInfo
 
 
@@ -41,7 +42,7 @@ class UnixFileInfoCommand(FileInfoCommand):
         Returns:
             FileInfo object with parsed information
         """
-        line = output.strip()
+        line = without_device_number(output.strip())
         if not line:
             msg = f"Empty output for path: {path}"
             raise ValueError(msg)

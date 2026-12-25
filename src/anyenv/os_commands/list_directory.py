@@ -21,6 +21,11 @@ def _after_fields(line: str, count: int) -> str:
     return match.group(1) if match else ""
 
 
+def without_device_number(line: str) -> str:
+    """An ls line of a device with the size 0 in place of "major, minor", which are two fields."""
+    return re.sub(r"^([bc]\S*(?:\s+\S+){3}\s+)\d+,\s*\d+(?=\s)", r"\g<1>0", line)
+
+
 class UnixListDirectoryCommand(ListDirectoryCommand):
     """Unix/Linux list directory command implementation."""
 
@@ -70,6 +75,7 @@ class UnixListDirectoryCommand(ListDirectoryCommand):
 
     def _parse_detailed_line(self, line: str, base_path: str) -> DirectoryEntry | None:
         """Parse detailed ls -la output line."""
+        line = without_device_number(line)
         parts = line.split()
         if len(parts) < MIN_LS_PARTS:  # Minimum parts for valid ls -la line
             return None

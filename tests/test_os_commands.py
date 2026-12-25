@@ -5,7 +5,7 @@ import re
 import subprocess
 import sys
 import tempfile
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 import pytest
 
@@ -109,6 +109,26 @@ def test_list_directory_keeps_names(provider: OSCommandProvider, temp_dir: Path)
     assert {e.name: e.type for e in entries} == expected
     assert all(Path(e.path) == temp_dir / e.name for e in entries)
     assert all(e.size == len("content") for e in entries if e.type == "file")
+
+
+@pytest.mark.parametrize("system", ["Linux", "Darwin"])
+@pytest.mark.parametrize(
+    ("line", "path", "timestamp"),
+    [
+        ("crw-rw-rw- 1 root root 1, 3 Dec 23 09:18 null", "/dev/null", "Dec 23 09:18"),
+        ("brw-rw----+ 1 root disk 253,   0 2026-12-23 09:18 vda", "/dev/vda", "2026-12-23 09:18"),
+        ("crw-rw-rw-  1 root  wheel  0x3000002 Dec 23 09:18 null", "/dev/null", "Dec 23 09:18"),
+        ("-rw-r--r-- 1 b c 12 Dec 23 09:18 1, 3 x", "/dev/1, 3 x", "Dec 23 09:18"),
+    ],
+)
+def test_device_files(system: Literal["Linux", "Darwin"], line: str, path: str, timestamp: str):
+    """For devices, ls prints two numbers instead of the size."""
+    provider = get_os_command_provider(system)
+    size = 12 if line.startswith("-") else 0
+    (entry,) = provider.get_command("list_directory").parse_command(f"total 0\n{line}\n", "/dev")
+    assert (entry.path, entry.timestamp, entry.size) == (path, timestamp, size)
+    info = provider.get_command("file_info").parse_command(line, path)
+    assert (info.path, info.timestamp, info.size) == (path, timestamp, size)
 
 
 def test_windows_list_directory_output():
