@@ -483,3 +483,78 @@ async def test_ending_a_finished_shell_ends_its_background_children(
         await getattr(process_manager, how)(process_id)
     assert await _gone(child)
     await process_manager.cleanup()
+
+
+async def test_wait_for_exit_does_not_hang_with_background_child(
+    process_manager: ProcessManager,
+):
+    """wait_for_exit() returns once the command exits even if a child keeps pipes open."""
+    import contextlib
+    import os
+    import signal
+
+    script = (
+        "import subprocess, sys; "
+        "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(10)']); "
+        "print(f'started {p.pid}', flush=True); "
+        "sys.exit(7)"
+    )
+    process_id = await process_manager.start_process(sys.executable, ["-c", script])
+    child_pid: int | None = None
+    try:
+        with anyio.fail_after(3):
+            exit_code = await process_manager.wait_for_exit(process_id)
+        assert exit_code == 7  # noqa: PLR2004
+        output = await process_manager.get_output(process_id)
+        assert output.exit_code == 7  # noqa: PLR2004
+        assert output.stdout.startswith("started ")
+        child_pid = int(output.stdout.split()[1])
+    finally:
+        await process_manager.cleanup()
+        if child_pid is not None and sys.platform == "win32":
+            with contextlib.suppress(OSError):
+                os.kill(child_pid, signal.SIGTERM)
+
+
+async def test_running_process_wait_for_exit_unblocks_on_returncode():
+    """RunningProcess.wait_for_exit() returns once returncode is set even if wait() blocks."""
+    import asyncio
+
+    from anyenv.process_manager.process import RunningProcess
+
+    class _BlockedWaitProcess:
+        returncode: int | None = None
+
+        async def wait(self) -> int:
+            # Simulates Python 3.14 BaseSubprocessTransport.wait() waiting on open pipes.
+            await asyncio.sleep(30)
+            return 0
+
+    fake_proc: Any = _BlockedWaitProcess()
+    running = RunningProcess("p", "cmd", [], process=fake_proc)
+
+    async def set_code() -> None:
+        await asyncio.sleep(0.05)
+        fake_proc.returncode = 3
+
+    setter = asyncio.create_task(set_code())
+    try:
+        with anyio.fail_after(2):
+            code = await running.wait_for_exit()
+        assert code == 3  # noqa: PLR2004
+    finally:
+        await setter
+
+
+async def test_wait_for_exit_drains_large_normal_output(process_manager: ProcessManager):
+    """Normal commands still have all output collected when wait_for_exit() returns."""
+    size = 512 * 1024
+    script = f"import sys; sys.stdout.write('x' * {size}); sys.stdout.flush()"
+    process_id = await process_manager.start_process(sys.executable, ["-c", script])
+    try:
+        exit_code = await process_manager.wait_for_exit(process_id)
+        assert exit_code == 0
+        output = await process_manager.get_output(process_id)
+        assert len(output.stdout) == size
+    finally:
+        await process_manager.cleanup()
