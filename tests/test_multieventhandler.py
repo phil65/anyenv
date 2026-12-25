@@ -1,6 +1,7 @@
 """Tests for MultiEventHandler debouncing."""
 
 import asyncio
+import gc
 
 import pytest
 
@@ -67,3 +68,56 @@ async def test_handler_error_reaches_every_caller():
     for task in (first, second):
         with pytest.raises(ValueError, match="2"):
             await task
+
+
+async def test_handler_may_remove_itself():
+    """In every mode, a one-shot handler doesn't make the next one miss the event."""
+    for mode in ("sequential", "parallel", "task"):
+        log: list[str] = []
+
+        def once(x: int) -> None:
+            log.append("once")  # noqa: B023
+            manager.remove_handler(once)  # noqa: B023
+
+        def other(x: int) -> None:
+            log.append("other")  # noqa: B023
+
+        manager = MultiEventHandler([once, other])
+        result = await manager.call_handlers(mode, 1)
+        if mode == "task":
+            await asyncio.gather(*result)
+        assert log == ["once", "other"], mode
+
+
+async def test_handler_removed_before_its_turn_is_not_called():
+    """Sequential mode: a handler may remove a later one."""
+    log: list[str] = []
+
+    def first(x: int) -> str:
+        log.append("first")
+        manager.remove_handler(later)
+        return "first"
+
+    def later(x: int) -> str:
+        log.append("later")
+        return "later"
+
+    manager = MultiEventHandler([first, later], "sequential")
+    assert await manager(1) == ["first"]
+    assert log == ["first"]
+
+
+async def test_handler_task_error_is_logged():
+    """Keeping a handler's task does not hide its exception."""
+    logged: list[object] = []
+    loop = asyncio.get_running_loop()
+    loop.set_exception_handler(lambda _loop, context: logged.append(context.get("exception")))
+
+    async def handler(x: int) -> None:
+        raise ValueError(x)
+
+    await MultiEventHandler([handler]).call_handlers("task", 1)
+    await asyncio.sleep(0)  # the task runs
+    await asyncio.sleep(0)  # its done callbacks run
+    gc.collect()
+    assert [type(e) for e in logged] == [ValueError]

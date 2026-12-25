@@ -6,6 +6,8 @@ import inspect
 from typing import Any, TypeVarTuple, Unpack, overload
 from weakref import ref
 
+from anyenv._handlers import call_handler, is_async_callable, keep_until_done
+
 
 Ts = TypeVarTuple("Ts")
 
@@ -35,7 +37,7 @@ class BoundSignal[*Ts]:
         self, callback: AsyncCallback[*Ts] | SyncCallback[*Ts]
     ) -> AsyncCallback[*Ts] | SyncCallback[*Ts]:
         """Connect callback. Can be used as decorator. Auto-detects sync/async."""
-        if inspect.iscoroutinefunction(callback):
+        if is_async_callable(callback):
             self._async_callbacks.append(callback)
         else:
             self._sync_callbacks.append(callback)
@@ -50,16 +52,26 @@ class BoundSignal[*Ts]:
 
     async def emit(self, *args: *Ts) -> None:
         """Emit signal, call all handlers sequentially."""
-        for callback in self._sync_callbacks:
-            callback(*args)
-        for callback in self._async_callbacks:
-            await callback(*args)
+        # Copies: a callback may disconnect itself or others while it runs. Those that were
+        # disconnected before their turn are not called any more.
+        for callback in tuple(self._sync_callbacks):
+            if callback in self._sync_callbacks:
+                await call_handler(callback, *args)
+        for callback in tuple(self._async_callbacks):
+            if callback in self._async_callbacks:
+                await callback(*args)
 
     def emit_bg(self, *args: *Ts) -> list[asyncio.Task[Any]]:
         """Emit signal, create tasks for all handlers (fire-and-forget)."""
-        tasks = [asyncio.create_task(asyncio.to_thread(cb, *args)) for cb in self._sync_callbacks]
+        tasks = [asyncio.create_task(_call_in_thread(cb, *args)) for cb in self._sync_callbacks]
         tasks.extend(asyncio.create_task(cb(*args)) for cb in self._async_callbacks)
-        return tasks
+        return [keep_until_done(task) for task in tasks]
+
+
+async def _call_in_thread(callback: Callable[..., Any], *args: Any) -> Any:
+    """Call a sync callback in a thread; a coroutine it returns is awaited here."""
+    result = await asyncio.to_thread(callback, *args)
+    return await result if inspect.iscoroutine(result) else result
 
 
 class Signal[*Ts]:

@@ -341,6 +341,39 @@ async def test_memory_cleanup_on_disconnect():
     assert cleanup_test.observer_count == 0
 
 
+async def test_filtered_handlers_with_async_call():
+    """Objects with an async ``__call__`` and lambdas around async functions are awaited."""
+    calls: list[tuple[str, int]] = []
+
+    async def record(name: str, value: int) -> None:
+        calls.append((name, value))
+
+    class Handler:
+        def __init__(self, name: str) -> None:
+            self.name = name
+
+        async def __call__(self, value: int) -> None:
+            await record(self.name, value)
+
+    @function_spawner
+    async def value() -> int:
+        return 5
+
+    @function_spawner
+    async def items():
+        yield 6
+
+    value[int].connect(Handler("by type"))
+    value[int].connect(lambda v: record("lambda by type", v))
+    items.connect(Handler("by filter"), event_filter=lambda e: True)
+    items.connect(lambda v: record("lambda by filter", v), event_filter=lambda e: True)
+    await value()
+    assert sorted(calls) == [("by type", 5), ("lambda by type", 5)]
+    calls.clear()
+    assert [i async for i in items()] == [6]
+    assert sorted(calls) == [("by filter", 6), ("lambda by filter", 6)]
+
+
 # Run tests if executed directly
 if __name__ == "__main__":
     pytest.main(["-v", __file__])

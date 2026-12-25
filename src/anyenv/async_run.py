@@ -223,6 +223,10 @@ async def run_in_thread[T_Retval, *PosArgsT](
     )
 
 
+class _CallCancelledError(BaseException):
+    """A call ended with CancelledError by itself (a task group ignores that one)."""
+
+
 @overload
 async def call_and_gather[T](
     callables: Sequence[Callable[..., Awaitable[T]]],
@@ -269,21 +273,25 @@ async def call_and_gather[T](
     1. Broadcast mode: Same args/kwargs for all callables
     2. Per-callable mode: Different args/kwargs for each callable
 
-    Uses aioitertools.asyncio.gather if available for limit support,
-    falls back to the local gather implementation otherwise.
+    With or without a limit, a failure cancels the other calls (see `gather`); calls
+    that did not start yet never run. With a limit, a call that ends with a CancelledError
+    of its own counts as a failure, also with ``return_exceptions``.
 
     Args:
         callables: Sequence of callable objects that return awaitables
         args: Single tuple (broadcast) or sequence of tuples (per-callable)
         kwargs: Single dict (broadcast) or sequence of dicts (per-callable)
         return_exceptions: If True, exceptions are returned instead of raised
-        limit: Maximum concurrent tasks (None for unlimited, only with aioitertools)
+        limit: Maximum number of calls running at once (None or -1 for unlimited)
 
     Returns:
         A sequence of results in the same order as the input callables
     """
-    from aioitertools.asyncio import gather as aioitertools_gather
-
+    if limit == -1:
+        limit = None
+    if limit is not None and limit < 1:
+        msg = f"limit must be at least 1, got {limit}"
+        raise ValueError(msg)
     if kwargs is None:
         kwargs = {}
 
@@ -328,13 +336,35 @@ async def call_and_gather[T](
             )
         ]
 
+    awaitables = coros
     if limit is not None:
-        # Use aioitertools.asyncio.gather with limit support
-        return await aioitertools_gather(*coros, return_exceptions=return_exceptions, limit=limit)
-    # Fall back to our local gather implementation
-    if return_exceptions:
-        return await gather(*coros, return_exceptions=True)
-    return await gather(*coros, return_exceptions=False)
+        semaphore = anyio.Semaphore(limit)
+
+        async def limited(awaitable: Awaitable[T]) -> T:
+            async with semaphore:
+                try:
+                    return await awaitable
+                except asyncio.CancelledError as exc:
+                    task = asyncio.current_task()
+                    if task is not None and task.cancelling():
+                        raise  # by the task group, or from outside
+                    raise _CallCancelledError from exc
+
+        awaitables = [limited(coro) for coro in coros]
+    try:
+        if return_exceptions:
+            return await gather(*awaitables, return_exceptions=True)
+        return await gather(*awaitables, return_exceptions=False)
+    except _CallCancelledError:
+        raise asyncio.CancelledError from None
+    finally:
+        # Close those that never started ("coroutine ... was never awaited").
+        for awaitable in (*awaitables, *coros):
+            if (
+                inspect.iscoroutine(awaitable)
+                and inspect.getcoroutinestate(awaitable) == inspect.CORO_CREATED
+            ):
+                awaitable.close()
 
 
 _ITEM, _ERROR, _DONE = range(3)

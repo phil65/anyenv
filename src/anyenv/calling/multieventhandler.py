@@ -8,6 +8,8 @@ from typing import TYPE_CHECKING, Any, Literal, ParamSpec, overload
 
 import anyio
 
+from anyenv._handlers import is_async_callable, keep_until_done
+
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable
@@ -186,7 +188,13 @@ class MultiEventHandler[HandlerT: Callable[..., Any], Mode: ExecutionMode = Defa
 
     async def _execute_sequential(self, *args: Any, **kwargs: Any) -> list[Any]:
         """Execute handlers sequentially."""
-        return [await handler(*args, **kwargs) for handler in self._wrapped_handlers]
+        # A copy: a handler may remove itself or others while it runs. Those that were
+        # removed before their turn are not called any more.
+        return [
+            await handler(*args, **kwargs)
+            for handler in tuple(self._wrapped_handlers)
+            if handler in self._wrapped_handlers
+        ]
 
     async def _execute_parallel(self, *args: Any, **kwargs: Any) -> list[Any]:
         """Execute handlers in parallel using asyncio.gather."""
@@ -207,7 +215,7 @@ class MultiEventHandler[HandlerT: Callable[..., Any], Mode: ExecutionMode = Defa
                     return captured_result
 
                 task = asyncio.create_task(wrapper())
-            tasks.append(task)
+            tasks.append(keep_until_done(task))
         return tasks
 
     def add_handler(self, handler: HandlerT) -> None:
@@ -219,10 +227,8 @@ class MultiEventHandler[HandlerT: Callable[..., Any], Mode: ExecutionMode = Defa
             return
 
         # Check if handler is already async (function or callable class)
-        if inspect.iscoroutinefunction(handler):
+        if is_async_callable(handler):
             wrapped_handler = handler
-        elif callable(handler) and inspect.iscoroutinefunction(handler.__call__):
-            wrapped_handler = handler.__call__
         else:
             # Wrap sync handler
             wrapped_handler = self._wrap_sync_handler(handler)  # type: ignore[assignment]
