@@ -91,6 +91,23 @@ class OxlintServer(LSPServerInfo):
         return diagnostics
 
 
+def _biome_range(location: dict[str, Any]) -> tuple[tuple[int, int], tuple[int | None, int | None]]:
+    """Start and end (line, column) of a diagnostic."""
+    if start := location.get("start"):  # since Biome 2.4
+        end = location.get("end") or {}
+        return (start["line"], start["column"]), (end.get("line"), end.get("column"))
+    # Before: byte offsets into the source, which comes along.
+    span, source = location.get("span"), location.get("sourceCode")
+    if not span or not isinstance(source, str):
+        return (1, 1), (None, None)
+
+    def position(offset: int) -> tuple[int, int]:
+        lines = source.encode()[:offset].decode(errors="ignore").split("\n")
+        return len(lines), len(lines[-1]) + 1
+
+    return position(span[0]), position(span[1])
+
+
 @dataclass
 class BiomeServer(LSPServerInfo):
     """Biome linter/formatter with JSON diagnostic parsing."""
@@ -109,20 +126,21 @@ class BiomeServer(LSPServerInfo):
 
             data = anyenv.load_json(output[json_start:], return_type=dict)
             for diag in data.get("diagnostics", []):
-                location = diag.get("location", {})
-                span = location.get("span", [0, 0])
-                # Biome uses byte offsets, not line/column directly
-                # For now, use offset as approximation (would need source to convert)
-                path_info = location.get("path", {})
-                file_path = path_info.get("file", "") if isinstance(path_info, dict) else ""
+                location = diag.get("location") or {}
+                path = location.get("path") or ""
+                start, end = _biome_range(location)
+                # Up to Biome 2.3 `message` is a list of markup and `description` the text.
+                message = diag.get("description") or diag.get("message")
 
                 diagnostics.append(
                     Diagnostic(
-                        file=file_path,
-                        line=1,  # Would need source text to calculate
-                        column=span[0] if span else 1,
+                        file=path.get("file") or "" if isinstance(path, dict) else path,
+                        line=start[0],
+                        column=start[1],
+                        end_line=end[0],
+                        end_column=end[1],
                         severity=severity_from_string(diag.get("severity", "error")),
-                        message=diag.get("description", ""),
+                        message=message if isinstance(message, str) else "",
                         code=diag.get("category"),
                         source=self.id,
                     )
