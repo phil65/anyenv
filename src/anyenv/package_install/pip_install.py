@@ -25,7 +25,7 @@ class PipInstaller(PackageInstaller):
         """
         # Format the package name with version if specified
         if version:
-            if version[0] not in ("=", "<", ">", "!"):
+            if version[0] not in ("=", "<", ">", "!", "~"):
                 version = "==" + version
             package_spec = f"{package_name}{version}"
         else:

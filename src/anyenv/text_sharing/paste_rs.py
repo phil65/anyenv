@@ -41,6 +41,9 @@ class PasteRsSharer(TextSharer):
         data = content.encode()
         response = await anyenv.request("POST", "https://paste.rs/", data=data, headers=headers)
         url = response.text.strip()
+        if response.status_code == 206:  # noqa: PLR2004
+            msg = f"The text is too large for paste.rs: only its beginning was stored ({url})"
+            raise RuntimeError(msg)
         ext = syntax or "txt"
         return ShareResult(url=f"{url}.{ext}", raw_url=url)
 

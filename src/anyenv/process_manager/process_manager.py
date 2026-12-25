@@ -82,6 +82,7 @@ class ProcessManager(ProcessManagerProtocol):
                     *args,
                     cwd=work_dir,
                     env=proc_env,
+                    stdin="devnull",  # not the one of this program
                     stdout="pipe",
                     stderr="pipe",
                     # Own process group: kill() reaches the children of a shell too.
@@ -93,6 +94,7 @@ class ProcessManager(ProcessManagerProtocol):
                     command,
                     cwd=work_dir,
                     env=proc_env,
+                    stdin="devnull",  # not the one of this program
                     stdout="pipe",
                     stderr="pipe",
                     # Own process group: kill() reaches the children of a shell too.
