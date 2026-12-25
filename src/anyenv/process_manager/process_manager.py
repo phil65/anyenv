@@ -21,6 +21,7 @@ if TYPE_CHECKING:
 
 
 logger = get_logger(__name__)
+_OUTPUT_DRAIN_TIMEOUT = 0.5
 
 
 class ProcessManager(ProcessManagerProtocol):
@@ -185,8 +186,10 @@ class ProcessManager(ProcessManagerProtocol):
         exit_code = await proc.wait_for_exit()
         if (task := self._output_tasks.get(process_id)) is not None:
             # Not `await task`: a task cancelled by `kill_process()` would re-raise
-            # its cancellation here, in the caller.
-            await asyncio.wait({task})
+            # its cancellation here, in the caller. Bound the wait so a background
+            # child that inherited the pipes does not stall exit; the task keeps
+            # collecting output in the background if it is still running.
+            await asyncio.wait({task}, timeout=_OUTPUT_DRAIN_TIMEOUT)
 
         return exit_code
 

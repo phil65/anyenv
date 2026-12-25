@@ -1,5 +1,7 @@
 """Process management for background command execution."""
 
+import asyncio
+import contextlib
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING
@@ -10,11 +12,11 @@ from anyenv.processes import hard_kill, kill_process_group
 
 
 if TYPE_CHECKING:
-    import asyncio
     from pathlib import Path
 
 
 logger = get_logger(__name__)
+_EXIT_POLL_INTERVAL = 0.05
 
 
 @dataclass
@@ -96,7 +98,22 @@ class RunningProcess:
 
     async def wait_for_exit(self) -> int:
         """Wait for process to complete and return exit code."""
-        return await self.process.wait()
+        if self.process.returncode is not None:
+            return self.process.returncode
+        # On Python 3.14, asyncio.Process.wait() also waits for the stdio pipes to close,
+        # which hangs if a background child inherited them after the process exited.
+        wait_task = asyncio.create_task(self.process.wait())
+        try:
+            while self.process.returncode is None:
+                done, _ = await asyncio.wait({wait_task}, timeout=_EXIT_POLL_INTERVAL)
+                if done:
+                    return wait_task.result()
+            return self.process.returncode
+        finally:
+            if not wait_task.done():
+                wait_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await wait_task
 
     async def kill(self) -> None:
         """Terminate the process and its children (SIGTERM, then SIGKILL).
