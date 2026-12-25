@@ -54,7 +54,7 @@ class MakefileRunner(TaskRunner):
         tasks: dict[str, TaskInfo] = {}
         phony_targets: set[str] = set()
 
-        for line in content.replace("\\\n", " ").splitlines():  # joined continuation lines
+        for line in re.sub(r"\\\r?\n", " ", content).splitlines():  # joined continuation lines
             line = line.rstrip()
 
             # Skip empty lines and comments

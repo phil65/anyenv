@@ -1,5 +1,6 @@
 """Task runners that parse their config file (``anyenv.task_runners``)."""
 
+import os
 import sys
 from typing import TYPE_CHECKING
 
@@ -141,10 +142,11 @@ main.o out/app: main.c
 lint check :: all
 prod: MODE = x
 """
-    names = await _names(MakefileRunner(), tmp_path, "Makefile", content)
-    assert sorted(names) == [
-        *("all", "build", "check", "docs/html", "lint", "prod", "test", "unit.test")
-    ]
+    expected = ["all", "build", "check", "docs/html", "lint", "prod", "test", "unit.test"]
+    # On Windows, writing the text gives CRLF by itself
+    for text in (content, content if os.name == "nt" else content.replace("\n", "\r\n")):
+        names = await _names(MakefileRunner(), tmp_path, "Makefile", text)
+        assert sorted(names) == expected
 
 
 async def test_justfile_private_recipes_and_modules(tmp_path: Path) -> None:
