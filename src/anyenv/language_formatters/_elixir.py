@@ -28,6 +28,16 @@ class ElixirFormatter(LanguageFormatter):
     def pygments_lexers(self) -> list[str]:
         return ["elixir", "ex", "exs", "eex", "heex"]
 
+    @property
+    def language_extensions(self) -> dict[str, str]:
+        return {
+            "elixir": ".ex",
+            "ex": ".ex",
+            "exs": ".exs",
+            "eex": ".eex",
+            "heex": ".heex",
+        }
+
     async def format(self, path: Path) -> FormatResult:
         cmd = ["mix", "format", str(path)]
         success, stdout, stderr, duration, error_type = await self._execute_command(cmd)
