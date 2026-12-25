@@ -67,7 +67,8 @@ async def test_hard_kill_terminates_gracefully_first(tmp_path):
             sys.exit(0)
         signal.signal(signal.SIGTERM, on_term)
         print("ready", flush=True)
-        time.sleep(30)
+        for _ in range(300):  # a signal right before a sleep doesn't end it
+            time.sleep(0.1)
         """
     )
     proc = await create_process(sys.executable, "-c", script, stdout="pipe", start_new_session=True)
@@ -138,7 +139,8 @@ async def test_hard_kill_gives_group_children_the_graceful_timeout(tmp_path):
             sys.exit(0)
         signal.signal(signal.SIGTERM, on_term)
         print("ready", flush=True)
-        time.sleep(30)
+        for _ in range(300):  # a signal right before a sleep doesn't end it
+            time.sleep(0.1)
         """
     )
     proc, grandchild = await _start_group(script)
