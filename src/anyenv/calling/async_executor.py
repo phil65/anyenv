@@ -172,6 +172,17 @@ class _Producer:
         if self.thread is not None and self.thread is not threading.current_thread():
             self.thread.join()
 
+    def discard_items(self) -> None:
+        """Replace what is left in the queue by its end, for threads that wait in ``get()``."""
+        with contextlib.suppress(queue.Empty):
+            while True:
+                self.queue.get_nowait()
+        self.end()
+
+    def end(self) -> None:
+        with contextlib.suppress(queue.Full):
+            self.queue.put_nowait(_END)
+
 
 class LazyAsyncIterator[T]:
     """Iterate an async generator synchronously, from a producer thread.
@@ -198,6 +209,7 @@ class LazyAsyncIterator[T]:
         item = self._producer.queue.get()
         if item is _END:
             self._finished = True
+            self._producer.end()  # other threads may be waiting for an item, too
             raise StopIteration
         if isinstance(item, _Failure):
             raise item.error
@@ -208,6 +220,7 @@ class LazyAsyncIterator[T]:
         self._finished = True
         self._producer.signal_stop()
         self._producer.join()
+        self._producer.discard_items()
 
     def __del__(self) -> None:
         # No join: a finalizer must not block (it may run in any thread).
