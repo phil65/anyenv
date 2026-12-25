@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 import uuid
 
 from anyenv.log import get_logger
-from anyenv.process_manager.process import RunningProcess
+from anyenv.process_manager.process import RunningProcess, _tail
 from anyenv.process_manager.protocol import ProcessManagerProtocol
 from anyenv.processes import create_process, create_shell_process
 
@@ -312,13 +312,11 @@ class BaseTerminal:
             self._truncate_output()
 
     def _truncate_output(self) -> None:
-        """Truncate output from beginning to stay within limit."""
-        target_size = int(self.output_limit * 0.9)  # Keep 90% of limit
-        # Remove chunks from beginning until under limit
-        while self._output_buffer and self._output_size > target_size:
-            removed = self._output_buffer.pop(0)
-            self._output_size -= len(removed.encode())
-            self._truncated = True
+        """Drop output from the beginning, keeping the tail (90% of the limit, in bytes)."""
+        tail = _tail("".join(self._output_buffer).encode(), int(self.output_limit * 0.9))
+        self._output_buffer = [tail] if tail else []
+        self._output_size = len(tail.encode())
+        self._truncated = True
 
     def get_output(self) -> str:
         """Get current buffered output."""
