@@ -2,10 +2,10 @@
 
 from io import TextIOWrapper
 import re
-from typing import Any
+from typing import Any, Literal
 
 from anyenv.json_tools.base import JsonDumpError, JsonLoadError, JsonProviderBase
-from anyenv.json_tools.utils import handle_datetimes, prepare_numpy_arrays
+from anyenv.json_tools.utils import handle_datetimes, json_keys, prepare_numpy_arrays
 
 
 def _extract_msgspec_error_info(exc: Exception, source: str) -> tuple[str, int | None, int | None]:
@@ -76,7 +76,15 @@ class MsgSpecProvider(JsonProviderBase):
 
             if serialize_numpy:
                 data = prepare_numpy_arrays(data)
-            result = msgspec.json.encode(data, order="sorted" if sort_keys else None)
+            order: Literal["sorted"] | None = "sorted" if sort_keys else None
+            try:
+                result = msgspec.json.encode(data, order=order)
+            except TypeError as exc:
+                if "Only dicts with" not in str(exc):
+                    raise
+                # Keys that are no strings: it can't sort them, and never writes None and bools.
+                data = msgspec.to_builtins(json_keys(data), str_keys=True)
+                result = msgspec.json.encode(data, order=order)
             if indent:
                 return msgspec.json.format(result, indent=2).decode()
             return result.decode()

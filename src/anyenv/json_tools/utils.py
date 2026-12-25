@@ -19,7 +19,7 @@ def handle_datetimes(data: Any, naive_utc: bool) -> Any:
         if isinstance(obj, dt.datetime):
             return obj.replace(tzinfo=dt.UTC) if obj.tzinfo is None else obj
         if isinstance(obj, dict):
-            return {key: _convert(value) for key, value in obj.items()}
+            return {_convert(key): _convert(value) for key, value in obj.items()}
         if isinstance(obj, list):
             return [_convert(item) for item in obj]
         if isinstance(obj, tuple):
@@ -29,6 +29,19 @@ def handle_datetimes(data: Any, naive_utc: bool) -> Any:
         return obj
 
     return _convert(data)
+
+
+def json_keys(data: Any) -> Any:
+    """Recursively replace the dict keys None, True and False with their JSON names."""
+    if isinstance(data, dict):
+        names = {None: "null", True: "true", False: "false"}
+        return {
+            names[key] if key is None or isinstance(key, bool) else key: json_keys(value)
+            for key, value in data.items()
+        }
+    if isinstance(data, list | tuple):
+        return [json_keys(item) for item in data]
+    return data
 
 
 def replace_non_finite_floats(data: Any) -> Any:

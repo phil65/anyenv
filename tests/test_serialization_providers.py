@@ -418,6 +418,36 @@ def test_json_other_keys(backend: JsonBackend) -> None:
     assert load_json(provider.dump_json(data)) == {"2026-01-02": 1, "red": 2}
 
 
+@pytest.mark.parametrize("backend", JSON_BACKENDS)
+@pytest.mark.parametrize("indent", [False, True])
+def test_json_keys_none_and_bool(backend: JsonBackend, indent: bool) -> None:
+    """They are written like the values None and True, a string stays as it is."""
+    data = {"None": 1, "a": [{None: 2}], "b": ({True: None, False: 3},)}
+    text = _json_provider(backend).dump_json(data, indent=indent)
+    assert load_json(text) == {
+        "None": 1,
+        "a": [{"null": 2}],
+        "b": [{"true": None, "false": 3}],
+    }
+
+
+@pytest.mark.parametrize("backend", ["orjson", "pydantic", "msgspec"])
+def test_json_sort_keys_of_other_types(backend: JsonBackend) -> None:
+    """They are sorted as they are written."""
+    data = {"b": {10: 1, 9: 2}, "a": 1, None: 3}
+    text = _json_provider(backend).dump_json(data, sort_keys=True)
+    assert text == '{"a":1,"b":{"10":1,"9":2},"null":3}'
+
+
+@pytest.mark.parametrize("backend", ["orjson", "pydantic", "msgspec"])
+def test_json_naive_utc_in_keys(backend: JsonBackend) -> None:
+    """As in values."""
+    time = dt.datetime(2026, 1, 2, 3)
+    data = {time: [{time.replace(tzinfo=dt.UTC): 1}]}
+    text = _json_provider(backend).dump_json(data, naive_utc=True).replace("Z", "+00:00")
+    assert text == '{"2026-01-02T03:00:00+00:00":[{"2026-01-02T03:00:00+00:00":1}]}'
+
+
 def test_json_unsupported_keys_and_values_still_fail() -> None:
     """The second try of the orjson backend is only for other keys."""
     pytest.importorskip("meteorjson")

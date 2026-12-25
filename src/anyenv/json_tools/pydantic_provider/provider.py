@@ -5,7 +5,7 @@ from typing import Any
 
 from anyenv.json_tools.base import JsonDumpError, JsonLoadError, JsonProviderBase
 from anyenv.json_tools.stdlib_provider.provider import StdLibProvider
-from anyenv.json_tools.utils import handle_datetimes, prepare_numpy_arrays
+from anyenv.json_tools.utils import handle_datetimes, json_keys, prepare_numpy_arrays
 
 
 def _extract_pydantic_error_info(exc: Exception) -> tuple[str, int | None, int | None]:
@@ -74,13 +74,19 @@ class PydanticProvider(JsonProviderBase):
             if serialize_numpy:
                 data = prepare_numpy_arrays(data)
 
-            if (
-                sort_keys
-            ):  # not supported by pydantic: https://github.com/pydantic/pydantic-core/pull/1637
-                return StdLibProvider().dump_json(
-                    to_jsonable_python(data), indent=indent, sort_keys=True
-                )
-            return to_json(data, indent=2 if indent else None, inf_nan_mode="null").decode()
+            def dump() -> str:
+                # not supported by pydantic: https://github.com/pydantic/pydantic-core/pull/1637
+                if sort_keys:
+                    return StdLibProvider().dump_json(
+                        to_jsonable_python(data), indent=indent, sort_keys=True
+                    )
+                return to_json(data, indent=2 if indent else None, inf_nan_mode="null").decode()
+
+            text = dump()
+            if '"None":' not in text:
+                return text
+            data = json_keys(data)  # pydantic writes the key None like this
+            return dump()
         except Exception as exc:
             error_msg = f"Cannot serialize to JSON: {exc}"
             raise JsonDumpError(error_msg) from exc
