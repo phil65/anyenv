@@ -342,6 +342,24 @@ async def test_auth_headers(
     assert {k: sent[k] for k in expected} == expected
 
 
+@pytest.mark.parametrize("value", ["abc123\n", "abc123 ", "abc\r\n123", "abc123\0"])
+@pytest.mark.parametrize("auth_type", ["bearer", "header", None])
+async def test_header_value_that_cannot_be_sent(
+    server_url: str, tmp_path: Path, value: str, auth_type: Any
+) -> None:
+    """The error names the header, not the value."""
+    name = "Authorization" if auth_type == "bearer" else "X-API-Key"
+    options: dict[str, Any] = {"api_key": value, "auth_type": auth_type}
+    if auth_type is None:
+        options = {"headers": {name: value}}
+        with pytest.raises(RequestError, match=f"header '{name}'"):
+            await anyenv.download(server_url, tmp_path / "file", headers={name: value})
+    with pytest.raises(RequestError, match=f"header '{name}'") as exc_info:
+        await anyenv.get(server_url, **options)
+    assert "123" not in str(exc_info.value)
+    assert exc_info.value.__cause__ is exc_info.value.__context__ is None
+
+
 async def test_query_auth(server: _Server, server_url: str) -> None:
     """Query auth."""
     await anyenv.get(f"{server_url}/json", api_key="k", auth_type="query", params={"a": 1})
