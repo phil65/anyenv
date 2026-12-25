@@ -12,7 +12,7 @@ from anyenv.parse_errors import ParseErrorInfo
 
 if TYPE_CHECKING:
     from anyenv.toml_tools.base import TomlProviderBase
-    from io import TextIOWrapper
+    from typing import IO
     from pathlib import Path
 
 # Determine the best available provider
@@ -88,14 +88,15 @@ def get_toml_provider(backend: BackendType = "auto") -> type[TomlProviderBase]:
 
 
 def load_toml[T = dict[str, Any]](
-    data: str | bytes | TextIOWrapper | Path,
+    data: str | bytes | IO[str] | IO[bytes] | Path,
     return_type: type[T] | None = None,
     backend: BackendType = "auto",
 ) -> T:
     """Load TOML data with optional type validation.
 
     Args:
-        data: The TOML data to parse (string, bytes, file-like object, or Path)
+        data: The TOML data to parse (string, bytes, Path, or a file object opened in text
+            or binary mode)
         return_type: Optional type to validate the data against
         backend: TOML backend to use for parsing
 
@@ -106,13 +107,19 @@ def load_toml[T = dict[str, Any]](
         TomlLoadError: If parsing fails
         TypeError: If validation against return_type fails
     """
+    from anyenv.helpers import read_input  # not needed to import this package
+
     provider = get_toml_provider(backend)
-    parsed_data = provider.load_toml(data)
+    try:
+        content = read_input(data)
+    except TypeError as exc:
+        raise TomlLoadError(str(exc)) from exc
+    parsed_data = provider.load_toml(content)
 
     if return_type is not None:
         from anyenv.validate import validate_json_data
 
-        return validate_json_data(parsed_data, return_type)
+        return validate_json_data(parsed_data, return_type, strings=False)
     return parsed_data  # type: ignore[no-any-return]
 
 

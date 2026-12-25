@@ -13,7 +13,7 @@ from anyenv.parse_errors import ParseErrorInfo
 if TYPE_CHECKING:
     import types
     from anyenv.json_tools.base import JsonProviderBase
-    from io import TextIOWrapper
+    from typing import IO
 
 # Determine the best available provider. The "orjson" backend means the orjson API from
 # meteorjson, the patched fork: a plain orjson in the environment is never used.
@@ -90,31 +90,34 @@ def get_json_provider(backend: BackendType = "auto") -> type[JsonProviderBase]:
 
 @overload
 def load_json[T](
-    data: str | bytes | TextIOWrapper,
+    data: str | bytes | IO[str] | IO[bytes],
     return_type: type[T],
     backend: BackendType = "auto",
 ) -> T: ...
 @overload
 def load_json(
-    data: str | bytes | TextIOWrapper,
+    data: str | bytes | IO[str] | IO[bytes],
     return_type: types.UnionType,
     backend: BackendType = "auto",
 ) -> Any: ...
 @overload
 def load_json(
-    data: str | bytes | TextIOWrapper,
+    data: str | bytes | IO[str] | IO[bytes],
     return_type: None = None,
     backend: BackendType = "auto",
 ) -> Any: ...
 def load_json(
-    data: str | bytes | TextIOWrapper,
+    data: str | bytes | IO[str] | IO[bytes],
     return_type: type[Any] | types.UnionType | None = None,
     backend: BackendType = "auto",
 ) -> Any:
     """Load JSON data with optional type validation.
 
+    Whole numbers above 64 bits are read as (rounded) floats by the orjson backend.
+
     Args:
-        data: The JSON data to parse (string, bytes, or file-like object)
+        data: The JSON data to parse (string, bytes, or a file object opened in text or
+            binary mode)
         return_type: Optional type to validate the data against
         backend: JSON backend to use for parsing
 
@@ -125,8 +128,14 @@ def load_json(
         JsonLoadError: If parsing fails
         TypeError: If validation against return_type fails
     """
+    from anyenv.helpers import read_input  # not needed to import this package
+
     provider = get_json_provider(backend)
-    parsed_data = provider.load_json(data)
+    try:
+        content = read_input(data)
+    except TypeError as exc:
+        raise JsonLoadError(str(exc)) from exc
+    parsed_data = provider.load_json(content)
 
     if return_type is not None:
         from anyenv.validate import validate_json_data

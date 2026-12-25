@@ -5,7 +5,11 @@ backend; the fallbacks must behave like the default one where it matters (round 
 options) and raise anyenv's own errors (``JsonLoadError`` & co.), never the backend's.
 """
 
+import dataclasses
 import datetime as dt
+import enum
+import io
+import os
 import subprocess
 import sys
 from typing import TYPE_CHECKING, Any
@@ -28,6 +32,7 @@ from anyenv.toml_tools import get_toml_provider
 
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
     from anyenv.json_tools import BackendType as JsonBackend
@@ -338,3 +343,111 @@ def test_orjson_itself_is_never_imported() -> None:
         "assert 'orjson' not in sys.modules, 'orjson was imported'\n"
     )
     subprocess.run([sys.executable, "-c", code], check=True)
+
+
+@dataclasses.dataclass
+class Point:
+    """A point."""
+
+    x: int = 1
+
+
+class Color(enum.Enum):
+    """A color."""
+
+    RED = "red"
+
+
+FILE_TYPES: list[Callable[[bytes], Any]] = [
+    io.BytesIO,
+    lambda content: io.StringIO(content.decode()),
+    lambda content: io.BufferedReader(io.BytesIO(content)),
+    bytearray,
+    memoryview,
+]
+
+
+@pytest.mark.parametrize("file_type", FILE_TYPES)
+def test_load_from_file_objects(file_type: Callable[[bytes], Any], tmp_path: Path) -> None:
+    """Any file object, text or binary, and other bytes-like objects."""
+    for json_backend in JSON_BACKENDS:
+        assert load_json(file_type('["ü"]'.encode()), backend=json_backend) == ["ü"]
+    for toml_backend in TOML_BACKENDS:
+        assert load_toml(file_type('a = "ü"'.encode()), backend=toml_backend) == {"a": "ü"}
+    file = tmp_path / "file"
+    file.write_bytes(b"[1]")
+    with file.open("rb") as binary:
+        assert load_json(binary) == [1]
+    file.write_bytes(b"a = 1")
+    with file.open("rb") as binary:
+        assert load_toml(binary) == {"a": 1}
+    (entry,) = os.scandir(tmp_path)  # a path, but no Path
+    assert load_toml(entry) == {"a": 1}  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("data", [None, 1, {"a": 1}, object()])
+def test_load_from_other_objects_raises_load_error(data: Any) -> None:
+    """With all backends, and instead of returning None."""
+    for toml_backend in TOML_BACKENDS:
+        with pytest.raises(TomlLoadError, match="Expected text, bytes, a file object or a path"):
+            load_toml(data, backend=toml_backend)
+    for json_backend in JSON_BACKENDS:
+        with pytest.raises(JsonLoadError, match="Expected text, bytes, a file object or a path"):
+            load_json(data, backend=json_backend)
+
+
+@pytest.mark.parametrize("backend", JSON_BACKENDS)
+def test_json_numbers(backend: JsonBackend) -> None:
+    """Numbers as keys, and whole numbers above 64 bits (which orjson only reads as float)."""
+    provider = _json_provider(backend)
+    assert provider.dump_json({1: 2, 2.5: 3}) == '{"1":2,"2.5":3}'
+    number = 12345678901234567890123
+    assert provider.dump_json({"b": number, "a": 1}, sort_keys=True) == f'{{"a":1,"b":{number}}}'
+    assert provider.dump_json({1: number}) == f'{{"1":{number}}}'
+    assert provider.load_json(str(number)) == (float(number) if backend == "orjson" else number)
+
+
+@pytest.mark.parametrize("backend", ["orjson", "pydantic", "msgspec"])
+def test_json_other_keys(backend: JsonBackend) -> None:
+    """Dates and enums as keys."""
+    provider = _json_provider(backend)
+    data = {dt.date(2026, 1, 2): 1, Color.RED: 2}
+    assert load_json(provider.dump_json(data)) == {"2026-01-02": 1, "red": 2}
+
+
+def test_json_unsupported_keys_and_values_still_fail() -> None:
+    """The second try of the orjson backend is only for other keys."""
+    for data in ({(1, 2): 3}, {1: object()}, {"a": object()}):
+        with pytest.raises(JsonDumpError):
+            dump_json(data, backend="orjson")
+
+
+@pytest.mark.parametrize("backend", ["orjson", "pydantic", "msgspec"])
+def test_json_sort_keys_with_objects(
+    backend: JsonBackend, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Sorting accepts the same objects as dumping in the order of the data."""
+    provider = _json_provider(backend)
+    data = {"b": Point(), "a": Color.RED, "c": float("nan"), "d": uuid.UUID(int=1)}
+    text = f'{{"a":"red","b":{{"x":1}},"c":null,"d":"{uuid.UUID(int=1)}"}}'
+    assert provider.dump_json(data, sort_keys=True) == text
+    assert load_json(provider.dump_json(data, sort_keys=True, indent=True)) == load_json(text)
+    assert not caplog.records
+
+
+@pytest.mark.parametrize("backend", JSON_BACKENDS)
+def test_json_input_the_parser_cannot_handle(backend: JsonBackend) -> None:
+    """Too deep nesting and half of a surrogate pair are load errors, too."""
+    provider = _json_provider(backend)
+    with pytest.raises(JsonLoadError):
+        provider.load_json("[" * 100_000)
+    if backend != "stdlib":  # which accepts it
+        with pytest.raises(JsonLoadError):
+            provider.load_json('"\ud800"')
+
+
+@pytest.mark.parametrize("backend", ["toml_rs", "rtoml"])
+def test_toml_lone_surrogate_raises_toml_load_error(backend: TomlBackend) -> None:
+    """Like invalid UTF-8."""
+    with pytest.raises(TomlLoadError):
+        _toml_provider(backend).load_toml('a = "\ud800"')

@@ -37,6 +37,8 @@ class OrJsonProvider(JsonProviderBase):
                 column=exc.colno,
                 source_content=source_content,
             ) from exc
+        except UnicodeEncodeError as exc:  # a lone surrogate in a str
+            raise JsonLoadError(f"Invalid JSON: {exc}") from exc  # noqa: TRY003
 
     @staticmethod
     def dump_json(
@@ -59,8 +61,25 @@ class OrJsonProvider(JsonProviderBase):
                 options |= meteorjson.OPT_SERIALIZE_NUMPY
             if sort_keys:
                 options |= meteorjson.OPT_SORT_KEYS
-            result = meteorjson.dumps(data, option=options)
-            return result.decode()
+            try:
+                return meteorjson.dumps(data, option=options).decode()
+            except TypeError:
+                # Only now: OPT_NON_STR_KEYS makes every dump slower.
+                try:
+                    options |= meteorjson.OPT_NON_STR_KEYS
+                    return meteorjson.dumps(data, option=options).decode()
+                except TypeError as exc:
+                    if "64-bit" not in str(exc):
+                        raise
+            from anyenv.json_tools.stdlib_provider.provider import StdLibProvider
+
+            return StdLibProvider.dump_json(
+                data,
+                indent=indent,
+                naive_utc=naive_utc,
+                serialize_numpy=serialize_numpy,
+                sort_keys=sort_keys,
+            )
         except (TypeError, ValueError) as exc:
             error_msg = f"Cannot serialize to JSON: {exc}"
             raise JsonDumpError(error_msg) from exc
