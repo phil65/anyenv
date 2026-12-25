@@ -42,8 +42,8 @@ pre-push hook (`prek install` sets up both).
   session. Without one, each helper call opens its own client (`session_for`). The `*_sync`
   helpers run with no session (`without_session`): their loop can't use another loop's client.
 - `base.py`: `HttpResponse`, a thin wrapper with sync accessors (`text`, `content`, `json()`).
-- Caching: hishel only (`httpx_backend/cache.py`); keys include credentials and other
-  request headers.
+- Caching: hishel only (`httpx_backend/cache.py`); keys are hashes that include the request's
+  headers. The request itself is not stored, except for its method.
 - Tests run against local servers; `httpx_flavour` (tests/conftest.py) runs a test per
   installed flavour.
 
