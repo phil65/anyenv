@@ -40,7 +40,9 @@ class ElixirFormatter(LanguageFormatter):
 
     async def format(self, path: Path) -> FormatResult:
         cmd = ["mix", "format", str(path)]
-        success, stdout, stderr, duration, error_type = await self._execute_command(cmd)
+        success, stdout, stderr, duration, error_type = await self._execute_command(
+            cmd, writes=path
+        )
         return FormatResult(
             success=success,
             output=stdout,

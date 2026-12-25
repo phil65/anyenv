@@ -30,7 +30,9 @@ class RubocopFormatter(LanguageFormatter):
 
     async def format(self, path: Path) -> FormatResult:
         cmd = ["rubocop", "--autocorrect", str(path)]
-        success, stdout, stderr, duration, error_type = await self._execute_command(cmd)
+        success, stdout, stderr, duration, error_type = await self._execute_command(
+            cmd, writes=path
+        )
         return FormatResult(
             success=success,
             output=stdout,
@@ -45,7 +47,9 @@ class RubocopFormatter(LanguageFormatter):
         if fix:
             cmd.append("--autocorrect")
         cmd.append(str(path))
-        success, stdout, stderr, duration, error_type = await self._execute_command(cmd)
+        success, stdout, stderr, duration, error_type = await self._execute_command(
+            cmd, writes=path if fix else None
+        )
         return LintResult(
             success=success,
             output=stdout,
@@ -76,7 +80,9 @@ class StandardRBFormatter(LanguageFormatter):
 
     async def format(self, path: Path) -> FormatResult:
         cmd = ["standardrb", "--fix", str(path)]
-        success, stdout, stderr, duration, error_type = await self._execute_command(cmd)
+        success, stdout, stderr, duration, error_type = await self._execute_command(
+            cmd, writes=path
+        )
         return FormatResult(
             success=success,
             output=stdout,
@@ -91,7 +97,9 @@ class StandardRBFormatter(LanguageFormatter):
         if fix:
             cmd.append("--fix")
         cmd.append(str(path))
-        success, stdout, stderr, duration, error_type = await self._execute_command(cmd)
+        success, stdout, stderr, duration, error_type = await self._execute_command(
+            cmd, writes=path if fix else None
+        )
         return LintResult(
             success=success,
             output=stdout,

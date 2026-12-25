@@ -1,28 +1,136 @@
 """Base classes for language formatters."""
 
 from abc import ABC, abstractmethod
+import asyncio
 import contextlib
-from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import inspect
 from pathlib import Path
 import shlex
 import shutil
 import tempfile
+import time
 from typing import TYPE_CHECKING
 import uuid
 
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
+    from contextlib import AbstractAsyncContextManager
 
     from exxec import ExecutionEnvironment
     from exxec_config import ExecutionEnvironmentStr
 
 
-_active_envs: ContextVar[dict[int, ExecutionEnvironment] | None] = ContextVar(
-    "_active_envs", default=None
-)
+@dataclass
+class _SharedEnv:
+    """An environment in use: the first user starts it, the last one ends it."""
+
+    env: ExecutionEnvironment
+    users: int = 0
+    entered: ExecutionEnvironment | None = None
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+
+
+_shared_envs: dict[tuple[int, asyncio.AbstractEventLoop], _SharedEnv] = {}
+
+
+@contextlib.asynccontextmanager
+async def _shared_session(env: ExecutionEnvironment) -> AsyncGenerator[ExecutionEnvironment]:
+    """Enter an environment together with everyone else in this event loop who uses it."""
+    from exxec.local_provider import LocalExecutionEnvironment
+
+    if (
+        isinstance(env, LocalExecutionEnvironment)
+        and not env.dependencies
+        and not env.lifespan_handler
+    ):
+        # There is nothing to start, and leaving it would end all processes started in it,
+        # also those of the caller.
+        yield env
+        return
+    key = id(env), asyncio.get_running_loop()
+    # An environment already started by the caller (e.g. a running Docker/remote
+    # sandbox) reports a string `sandbox_id`; do not re-enter it or overwrite it.
+    if key not in _shared_envs and isinstance(env.sandbox_id, str):
+        yield env
+        return
+    shared = _shared_envs.setdefault(key, _SharedEnv(env))
+    shared.users += 1
+    try:
+        async with shared.lock:
+            if shared.entered is None:
+                shared.entered = await env.__aenter__()
+        yield shared.entered
+    finally:
+        shared.users -= 1
+        try:
+            if not shared.users:
+                async with shared.lock:
+                    # Someone else may have come while this waited.
+                    if not shared.users and shared.entered is not None:
+                        shared.entered = None
+                        await env.__aexit__(None, None, None)
+        finally:
+            if not shared.users:
+                _shared_envs.pop(key, None)
+
+
+_MAX_EXIT_CODE = 127
+"""Shells and containers report a process ended by a signal as 128 + its number."""
+_RECENT = 10.0
+
+
+class _SourceFile:
+    """Remembers the content of a file while a tool writes to it.
+
+    The tools empty a file and write it anew. If one is ended in between (timeout,
+    cancellation, a signal), the file gets the content back that it had before.
+    """
+
+    def __init__(self, env: ExecutionEnvironment, path: Path) -> None:
+        from exxec.local_provider import LocalExecutionEnvironment
+
+        self.env = env
+        self.path = path
+        self.local_path: Path | None = None
+        if isinstance(env, LocalExecutionEnvironment):  # commands don't know its `root_path`
+            self.local_path = Path(env.cwd or ".") / path
+        self.content: bytes | None = None
+
+    async def _read(self) -> bytes | None:
+        """The content, None if it can't be read: then the tool reports what is wrong."""
+        try:
+            if self.local_path is not None:
+                return self.local_path.read_bytes()
+            content = await self.env.get_file_content(str(self.path))
+        except Exception:  # noqa: BLE001
+            return None
+        return content if isinstance(content, bytes) else None
+
+    async def remember(self) -> None:
+        self.content = await self._read()
+
+    async def restore_if_damaged(self, *, tool_was_ended: bool) -> None:
+        """After a failure: write the old content back if the new one may not be complete."""
+        if not self.content:
+            return
+        content = await self._read()
+        if content is None or content == self.content:
+            return
+        # Tools that fail by themselves may have fixed something nevertheless.
+        if content and not (tool_was_ended and self._changed_recently()):
+            return
+        if self.local_path is not None:
+            self.local_path.write_bytes(self.content)
+        else:
+            await self.env.set_file_content(str(self.path), self.content)
+
+    def _changed_recently(self) -> bool:
+        """Whether the change can be that of the tool, not one made while it was hanging."""
+        if self.local_path is None:
+            return True
+        return time.time() - self.local_path.stat().st_mtime < _RECENT
 
 
 @dataclass
@@ -89,32 +197,32 @@ class LanguageFormatter(ABC):
             else get_environment(execution_env)
         )
 
-    @contextlib.asynccontextmanager
-    async def _session(self) -> AsyncGenerator[ExecutionEnvironment]:
+    def _session(self) -> AbstractAsyncContextManager[ExecutionEnvironment]:
         """Reuse an already-entered execution environment or enter it once."""
-        env_key = id(self._execution_env)
-        active = _active_envs.get()
-        if active is not None and env_key in active:
-            yield active[env_key]
-            return
-        # An environment already started by the caller (e.g. a running Docker/remote
-        # sandbox) reports a string `sandbox_id`; do not re-enter it or overwrite it.
-        if isinstance(self._execution_env.sandbox_id, str):
-            yield self._execution_env
-            return
-        async with self._execution_env as env:
-            updated = dict(active) if active is not None else {}
-            updated[env_key] = env
-            token = _active_envs.set(updated)
-            try:
-                yield env
-            finally:
-                _active_envs.reset(token)
+        return _shared_session(self._execution_env)
 
-    async def _execute_command(self, cmd: list[str]) -> tuple[bool, str, str, float, str | None]:
-        """Execute command and return rich result information."""
+    async def _execute_command(
+        self, cmd: list[str], *, writes: Path | None = None
+    ) -> tuple[bool, str, str, float, str | None]:
+        """Execute command and return rich result information.
+
+        `writes` is the file that the command changes, if any: it is not left cut off when
+        the command is ended early.
+        """
         async with self._session() as env:
-            result = await env.execute_command(shlex.join(cmd))
+            source = _SourceFile(env, writes) if writes is not None else None
+            if source is not None:
+                await source.remember()
+            try:
+                result = await env.execute_command(shlex.join(cmd))
+            except BaseException:
+                if source is not None:
+                    await source.restore_if_damaged(tool_was_ended=True)
+                raise
+            if source is not None and not result.success:
+                code = result.exit_code
+                ended = code is None or not 0 <= code <= _MAX_EXIT_CODE
+                await source.restore_if_damaged(tool_was_ended=ended)
             return (
                 result.success,
                 result.stdout or (str(result.result) if result.result else ""),

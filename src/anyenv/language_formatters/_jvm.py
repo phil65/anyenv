@@ -30,7 +30,9 @@ class KtlintFormatter(LanguageFormatter):
 
     async def format(self, path: Path) -> FormatResult:
         cmd = ["ktlint", "--format", str(path)]
-        success, stdout, stderr, duration, error_type = await self._execute_command(cmd)
+        success, stdout, stderr, duration, error_type = await self._execute_command(
+            cmd, writes=path
+        )
         return FormatResult(
             success=success,
             output=stdout,
@@ -45,7 +47,9 @@ class KtlintFormatter(LanguageFormatter):
         if fix:
             cmd.append("--format")
         cmd.append(str(path))
-        success, stdout, stderr, duration, error_type = await self._execute_command(cmd)
+        success, stdout, stderr, duration, error_type = await self._execute_command(
+            cmd, writes=path if fix else None
+        )
         return LintResult(
             success=success,
             output=stdout,

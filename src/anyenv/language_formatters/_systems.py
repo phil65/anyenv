@@ -42,7 +42,9 @@ class GoFormatter(LanguageFormatter):
 
     async def format(self, path: Path) -> FormatResult:
         cmd = ["gofmt", "-w", str(path)]
-        success, stdout, stderr, duration, error_type = await self._execute_command(cmd)
+        success, stdout, stderr, duration, error_type = await self._execute_command(
+            cmd, writes=path
+        )
         return FormatResult(
             success=success,
             output=stdout,
@@ -148,7 +150,9 @@ class RustFormatter(LanguageFormatter):
         async with self._session() as env:
             edition = await self._detect_edition(env, path)
             cmd = ["rustfmt", "--edition", edition, str(path)]
-            success, stdout, stderr, duration, error_type = await self._execute_command(cmd)
+            success, stdout, stderr, duration, error_type = await self._execute_command(
+                cmd, writes=path
+            )
         return FormatResult(
             success=success,
             output=stdout,
@@ -165,7 +169,9 @@ class RustFormatter(LanguageFormatter):
         if not fix:
             cmd.append("--check")
         cmd.append(str(path))
-        success, stdout, stderr, duration, error_type = await self._execute_command(cmd)
+        success, stdout, stderr, duration, error_type = await self._execute_command(
+            cmd, writes=path if fix else None
+        )
         return LintResult(
             success=success,
             output=stdout,
@@ -183,7 +189,9 @@ class RustFormatter(LanguageFormatter):
             if fix:
                 cmd.extend(["--fix", "--allow-dirty", "--allow-staged", "--allow-no-vcs"])
             cmd.extend(["--manifest-path", str(cargo_toml)])
-            success, stdout, stderr, duration, error_type = await self._execute_command(cmd)
+            success, stdout, stderr, duration, error_type = await self._execute_command(
+                cmd, writes=path if fix else None
+            )
         return LintResult(
             success=success,
             output=stdout,
@@ -225,7 +233,9 @@ class ZigFormatter(LanguageFormatter):
 
     async def format(self, path: Path) -> FormatResult:
         cmd = ["zig", "fmt", str(path)]
-        success, stdout, stderr, duration, error_type = await self._execute_command(cmd)
+        success, stdout, stderr, duration, error_type = await self._execute_command(
+            cmd, writes=path
+        )
         return FormatResult(
             success=success,
             output=stdout,
@@ -278,7 +288,9 @@ class ClangFormatFormatter(LanguageFormatter):
 
     async def format(self, path: Path) -> FormatResult:
         cmd = ["clang-format", "-i", str(path)]
-        success, stdout, stderr, duration, error_type = await self._execute_command(cmd)
+        success, stdout, stderr, duration, error_type = await self._execute_command(
+            cmd, writes=path
+        )
         return FormatResult(
             success=success,
             output=stdout,
