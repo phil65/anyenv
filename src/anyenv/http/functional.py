@@ -59,8 +59,9 @@ async def request(
             or `DEFAULT_TIMEOUT` (30 s per operation, 10 s connect) outside a
             session. Pass `None` to disable timeouts.
         cache: Cache responses (default: as the open session does, else no)
-        cache_dir: Directory of the cache database
+        cache_dir: Directory of the cache database (default: the open session's)
         cache_ttl: How long cached responses are used: seconds or e.g. "1h", "2d"
+            (default: as in the open session, else one hour)
         api_key: API key or token for authentication
         auth_type: How the api_key is sent ("bearer", "basic", "header", "query")
         auth_username: Username for basic authentication
@@ -181,8 +182,9 @@ async def download(
             or `DEFAULT_TIMEOUT` (30 s per operation, 10 s connect) outside a
             session. Pass `None` to disable timeouts.
         cache: Cache the response (default: as the open session does, else no)
-        cache_dir: Directory of the cache database
+        cache_dir: Directory of the cache database (default: the open session's)
         cache_ttl: How long cached responses are used: seconds or e.g. "1h", "2d"
+            (default: as in the open session, else one hour)
     """
     async with session_for(cache, cache_dir, cache_ttl, timeout) as session:
         await session.download(

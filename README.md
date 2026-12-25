@@ -100,7 +100,8 @@ async with anyenv.http_session(base_url="https://api.github.com", timeout=30) as
 - Sessions nest: the innermost open one is used; leaving it restores the outer one.
   Tasks started inside a session inherit it (a `ContextVar`); other tasks don't see it.
 - A helper call asking for other cache settings than the session's (`cache=`,
-  `cache_dir=`, `cache_ttl=`) uses a client of its own.
+  `cache_dir=`, `cache_ttl=`) uses a client of its own, with the session's `base_url`,
+  headers and other settings. (It doesn't see a session's `"memory"` cache.)
 - The session object has the same methods: `request`, `get`, `post`, `get_json`,
   `get_text`, `get_bytes`, `post_json`, `download`.
 

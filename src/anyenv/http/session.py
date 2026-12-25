@@ -86,7 +86,7 @@ def parse_ttl(cache_ttl: int | str | None) -> int:
         from anyenv.parse_time import parse_time_period
 
         return int(parse_time_period(cache_ttl).total_seconds())
-    return cache_ttl or DEFAULT_TTL
+    return DEFAULT_TTL if cache_ttl is None else cache_ttl
 
 
 def _is_absolute(url: str) -> bool:
@@ -158,6 +158,13 @@ def create_client(
     return client_cls(storage=storage, ttl=cache.ttl, **kwargs), httpx_mod
 
 
+def _merge_headers(headers: HeaderType, override: HeaderType) -> HeaderType:
+    """Headers with `override` replacing those of the same name, whatever the capitalisation."""
+    replaced = {name.lower() for name in override}
+    kept = {name: value for name, value in headers.items() if name.lower() not in replaced}
+    return {**kept, **override}
+
+
 def apply_auth(
     headers: HeaderType,
     params: ParamsType | None,
@@ -171,18 +178,17 @@ def apply_auth(
     if api_key is None:
         return headers, params
     key = api_key.get_secret_value() if isinstance(api_key, SecretStr) else api_key
-    headers = dict(headers)
     match auth_type:
         case "bearer":
-            headers["Authorization"] = f"Bearer {key}"
+            headers = _merge_headers(headers, {"Authorization": f"Bearer {key}"})
         case "basic":
             if auth_username is None:
                 msg = "auth_username is required for basic authentication"
                 raise ValueError(msg)
             encoded = base64.b64encode(f"{auth_username}:{key}".encode()).decode()
-            headers["Authorization"] = f"Basic {encoded}"
+            headers = _merge_headers(headers, {"Authorization": f"Basic {encoded}"})
         case "header":
-            headers[auth_header_name or _DEFAULT_API_KEY_HEADER] = key
+            headers = _merge_headers(headers, {auth_header_name or _DEFAULT_API_KEY_HEADER: key})
         case "query":
             params = {**(params or {}), "api_key": key}
         case _ as unreachable:
@@ -277,7 +283,7 @@ class HttpSession:
 
     def _headers_for(self, url: str, headers: HeaderType | None) -> HeaderType:
         own = self.headers if self._under_base_url(url) else {}
-        return header_middlewares.apply(url, {**own, **(headers or {})})
+        return header_middlewares.apply(url, _merge_headers(own, headers or {}))
 
     def _origin_bound(self, url: str, *extra: str) -> dict[str, Any]:
         """Request extensions that keep the base_url's headers (and ``extra``) on url's origin.
@@ -448,7 +454,8 @@ async def http_session(
 
     While the block runs, the module-level helpers (``anyenv.get_json(...)`` etc.)
     in this context use the session too; leaving it restores the outer session (if
-    any). Helper calls asking for other cache settings get a client of their own.
+    any). Helper calls asking for other cache settings get a client of their own, with
+    the session's other settings.
 
     Args:
         base_url: Prefix for relative URLs; the session's headers only go to it
@@ -490,20 +497,33 @@ async def session_for(
     cache_ttl: int | str | None = None,
     timeout: float | None = _UNSET,
 ) -> AsyncGenerator[HttpSession]:
-    """The current session if it fits the cache options, else a client for one call."""
+    """The current session if it fits the cache options, else a client for one call.
+
+    That client takes everything the call doesn't say from the current session.
+    """
     session = current_session()
-    if session is not None:
-        if session.accepts(cache, cache_dir, cache_ttl):
-            yield session
-            return
+    if session is None:
+        settings = CacheSettings.create(cache, cache_dir, cache_ttl)
+        own = HttpSession(cache=settings, timeout=timeout)
+    elif session.accepts(cache, cache_dir, cache_ttl):
+        yield session
+        return
+    else:
         logger.debug("Cache options differ from the open http_session: using an own client")
-    settings = CacheSettings.create(cache, cache_dir, cache_ttl)
-    effective_timeout = (
-        session._timeout_arg  # noqa: SLF001
-        if (session is not None and timeout is _UNSET)
-        else timeout
-    )
-    async with HttpSession(cache=settings, timeout=effective_timeout) as own:
+        settings = CacheSettings.create(
+            session.cache.enabled if cache is None else cache,
+            session.cache.directory if cache_dir is None else cache_dir,
+            session.cache.ttl if cache_ttl is None else cache_ttl,
+            # A directory is only of use on disk.
+            session.cache.backend if cache_dir is None else "file",
+        )
+        own = HttpSession(
+            base_url=session.base_url,
+            headers=session.headers,
+            cache=settings,
+            timeout=session._timeout_arg if timeout is _UNSET else timeout,  # noqa: SLF001
+        )
+    async with own:
         yield own
 
 

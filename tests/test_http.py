@@ -61,6 +61,8 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send(200, "grüße".encode(), "text/plain; charset=utf-8")
             case "/headers":
                 self._send(200, json.dumps(dict(self.headers)).encode(), "application/json")
+            case "/header-list":  # keeps repeated names
+                self._send(200, json.dumps(self.headers.items()).encode(), "application/json")
             case "/response-headers":
                 self.send_response(200)
                 self.send_header("X-Title", "Hello")
@@ -633,6 +635,41 @@ async def test_session_with_other_cache_options_uses_own_client(
         await anyenv.get(f"{server_url}/json", cache=False)  # same: the session
         await anyenv.get(f"{server_url}/json", cache=True, cache_dir=tmp_path)  # own client
     assert server.connections == 2  # noqa: PLR2004
+
+
+async def test_other_cache_options_keep_base_url_and_headers(
+    server_url: str, httpx_flavour: str, tmp_path: Path
+) -> None:
+    """The own client of such a call is set up like the session, except for the cache."""
+    async with anyenv.http_session(base_url=server_url, headers={"X-Token": "secret"}):
+        for url in ("/headers", f"{server_url}/headers"):
+            sent = await anyenv.get_json(url, cache=True, cache_dir=tmp_path)
+            assert sent["X-Token"] == "secret"
+        # As through the session itself, its headers don't leave the base_url.
+        other = server_url.replace("127.0.0.1", "localhost")
+        sent = await anyenv.get_json(f"{other}/headers", cache=True, cache_dir=tmp_path)
+        assert "X-Token" not in sent
+
+
+@pytest.mark.parametrize("session_name", ["authorization", "Authorization"])
+async def test_header_names_are_case_insensitive(
+    session_name: str, server_url: str, httpx_flavour: str
+) -> None:
+    """A request's header or API key replaces the session's header of the same name."""
+
+    async def sent(**options: Any) -> list[str]:
+        headers = await anyenv.get_json(f"{server_url}/header-list", **options)
+        return [value for name, value in headers if name.lower() == "authorization"]
+
+    async with anyenv.http_session(headers={session_name: "Bearer old"}):
+        assert await sent() == ["Bearer old"]
+        assert await sent(headers={"Authorization": "Bearer new"}) == ["Bearer new"]
+        assert await sent(headers={"AUTHORIZATION": "Bearer new"}) == ["Bearer new"]
+        assert await sent(api_key="k") == ["Bearer k"]
+        assert await sent(api_key="k", auth_type="header", auth_header_name="AUTHORIZATION") == [
+            "k"
+        ]
+    assert await sent(headers={session_name: "Bearer a"}, api_key="k") == ["Bearer k"]
 
 
 # Pyodide
