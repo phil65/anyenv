@@ -1,6 +1,7 @@
 """Task (taskfile.dev) task runner implementation."""
 
 from dataclasses import dataclass
+import re
 from typing import TYPE_CHECKING, ClassVar, Literal
 
 from anyenv.task_runners._base import TaskInfo, TaskRunner
@@ -86,5 +87,16 @@ class TaskfileRunner(TaskRunner):
         return sorted(tasks, key=lambda t: t.name)
 
     def get_run_command(self, task_name: str, *args: str) -> list[str]:
-        """Get the task command for a specific task."""
-        return ["task", task_name, *args]
+        """Get the task command for a specific task.
+
+        Args:
+            task_name: Name of the task
+            *args: Variables for the task (``NAME=value``) and arguments (its ``CLI_ARGS``).
+                With ``--`` among them, only what follows are arguments.
+        """
+        if "--" in args:
+            return ["task", task_name, *args]
+        # Without -- the arguments are further tasks to run, or options of `task`.
+        variables = [arg for arg in args if re.match(r"[A-Za-z_]\w*=", arg)]
+        cli_args = [arg for arg in args if arg not in variables]
+        return ["task", task_name, *variables, *(["--", *cli_args] if cli_args else [])]

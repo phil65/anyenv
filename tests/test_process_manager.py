@@ -1,5 +1,6 @@
 """Tests for process management functionality."""
 
+import subprocess
 import sys
 import tempfile
 from typing import Any
@@ -270,6 +271,63 @@ class TestProcessOutput:
         assert output.truncated is True
         assert output.exit_code == 0
         assert output.signal is None
+
+
+SHOW_STDIN = "import sys; print(repr(sys.stdin.read()))"
+STDIN_SCRIPT = f"""
+import asyncio, sys
+from anyenv.lsp_servers._runner import _default_executor
+from anyenv.process_manager import ProcessManager
+
+async def main():
+    manager = ProcessManager()
+    process = await manager.start_process(sys.executable, ["-c", {SHOW_STDIN!r}])
+    await manager.wait_for_exit(process)
+    print((await manager.get_output(process)).stdout.strip())
+    print((await _default_executor(sys.argv[1])).stdout.strip())
+
+asyncio.run(main())
+print(repr(sys.stdin.read()))
+"""
+
+
+def test_commands_do_not_read_the_input_of_the_program():
+    """They get an empty input; that of the program stays for the program."""
+    shell_command = subprocess.list2cmdline([sys.executable, "-c", SHOW_STDIN])
+    result = subprocess.run(
+        [sys.executable, "-c", STDIN_SCRIPT, shell_command],
+        input="message",
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=60,
+    )
+    assert result.stdout.split() == ["''", "''", "'message'"]
+
+
+def test_combined_output_keeps_the_order():
+    """The combined output has stdout and stderr in the order they were read."""
+    process = _running(1000)
+    for stdout, stderr in [("test 1\n", ""), ("", "problem in 1\n"), ("test 2\n", "")]:
+        process.add_output(stdout=stdout, stderr=stderr)
+    output = process.get_output()
+    assert output.combined == "test 1\nproblem in 1\ntest 2\n"
+    assert output.stdout == "test 1\ntest 2\n"
+    assert output.stderr == "problem in 1\n"
+
+
+def test_truncated_output_keeps_the_order():
+    """The start is dropped, also in the middle of a chunk."""
+    process = _running(20)
+    for stdout, stderr in [("aaaa", ""), ("", "bbbb"), ("cccc", ""), ("", "dddd"), ("eeee", "")]:
+        process.add_output(stdout=stdout, stderr=stderr)
+    assert process.get_output().combined == "aaaabbbbccccddddeeee"
+    process.add_output(stderr="f")
+    output = process.get_output()
+    assert output.truncated
+    assert output.combined == "abbbbccccddddeeeef"
+    process.add_output(stdout="g" * 100)
+    assert process.get_output().combined == "bbbbddddfggggggggg"
 
 
 if __name__ == "__main__":

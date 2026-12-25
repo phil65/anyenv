@@ -31,19 +31,17 @@ class RunningProcess:
     output_limit: int | None = None
     process_group: int | None = None
     """The id of the process group the process leads (started in a session of its own)."""
-    _stdout_buffer: list[str] = field(default_factory=list)
-    _stderr_buffer: list[str] = field(default_factory=list)
+    _chunks: list[tuple[str, str]] = field(default_factory=list)
+    """(stream, text) in the order it was read."""
     _output_size: int = 0
     _truncated: bool = False
 
     def add_output(self, stdout: str = "", stderr: str = "") -> None:
         """Add output to buffers, applying size limits."""
-        if stdout:
-            self._stdout_buffer.append(stdout)
-            self._output_size += len(stdout.encode())
-        if stderr:
-            self._stderr_buffer.append(stderr)
-            self._output_size += len(stderr.encode())
+        for stream, text in (("stdout", stdout), ("stderr", stderr)):
+            if text:
+                self._chunks.append((stream, text))
+                self._output_size += len(text.encode())
 
         # Apply truncation if limit exceeded
         if self.output_limit and self._output_size > self.output_limit:
@@ -59,22 +57,30 @@ class RunningProcess:
         if not self.output_limit:
             return
 
-        all_stdout = "".join(self._stdout_buffer).encode()
-        all_stderr = "".join(self._stderr_buffer).encode()
+        sizes = {"stdout": 0, "stderr": 0}
+        for stream, text in self._chunks:
+            sizes[stream] += len(text.encode())
         budget = int(self.output_limit * 0.9)  # Keep 90% of limit
-        stderr_budget = min(len(all_stderr), max(budget // 2, budget - len(all_stdout)))
-        stdout_budget = budget - stderr_budget
-        stdout = _tail(all_stdout, stdout_budget)
-        stderr = _tail(all_stderr, stderr_budget)
-        self._stdout_buffer = [stdout] if stdout else []
-        self._stderr_buffer = [stderr] if stderr else []
-        self._output_size = len(stdout.encode()) + len(stderr.encode())
+        stderr = min(sizes["stderr"], max(budget // 2, budget - sizes["stdout"]))
+        left = {"stderr": stderr, "stdout": budget - stderr}
+        kept: list[tuple[str, str]] = []
+        for stream, text in reversed(self._chunks):
+            data = text.encode()
+            if len(data) > left[stream]:
+                text = _tail(data, left[stream])
+                left[stream] = 0
+            else:
+                left[stream] -= len(data)
+            if text:
+                kept.append((stream, text))
+        self._chunks = kept[::-1]
+        self._output_size = sum(len(text.encode()) for _, text in self._chunks)
 
     def get_output(self) -> ProcessOutput:
         """Get current process output."""
-        stdout = "".join(self._stdout_buffer)
-        stderr = "".join(self._stderr_buffer)
-        combined = stdout + stderr
+        stdout = "".join(text for stream, text in self._chunks if stream == "stdout")
+        stderr = "".join(text for stream, text in self._chunks if stream == "stderr")
+        combined = "".join(text for _, text in self._chunks)
         return ProcessOutput(
             stdout=stdout,
             stderr=stderr,

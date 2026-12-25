@@ -180,7 +180,7 @@ class MacOSFindCommand(FindCommand):
             # %N = path, %z = size, %m = mtime (unix timestamp)
             # %HT = type (Regular File, Directory, etc.), %Sp = permissions
             # Single quotes protect the format string from shell interpretation
-            parts.append(r"-exec stat -f '%N\t%z\t%m\t%HT\t%Sp' {} \;")
+            parts.append(r"-exec stat -f '%N%t%z%t%m%t%HT%t%Sp' {} \;")
 
         return " ".join(parts)
 

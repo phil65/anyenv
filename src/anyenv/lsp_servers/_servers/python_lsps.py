@@ -227,11 +227,16 @@ class MypyServer(LSPServerInfo):
                 continue
             try:
                 data = anyenv.load_json(line, return_type=dict)
+                column, end_column = data.get("column"), data.get("end_column")
                 diagnostics.append(
                     Diagnostic(
                         file=data.get("file", ""),
                         line=data.get("line", 1),
-                        column=data.get("column", 1),
+                        # mypy counts columns from 0 in its JSON (its text output from 1).
+                        # -1: it doesn't know the column.
+                        column=max(column or 0, 0) + 1,
+                        end_line=data.get("end_line"),
+                        end_column=end_column + 1 if end_column and end_column > 0 else None,
                         severity=severity_from_string(data.get("severity", "error")),
                         message=data.get("message", ""),
                         code=data.get("code"),

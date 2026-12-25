@@ -30,7 +30,7 @@ async def install(
         ImportError: If no suitable installer is available.
     """
     # Format version string if needed
-    if version and version[0] not in ("=", "<", ">", "!"):
+    if version and version[0] not in ("=", "<", ">", "!", "~"):
         version = "==" + version
 
     # Choose installer based on environment

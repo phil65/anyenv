@@ -23,8 +23,9 @@ text and conversations.
 """
 
 from dataclasses import dataclass, field
+from functools import wraps
 import time
-from typing import TYPE_CHECKING, Literal, Self
+from typing import TYPE_CHECKING, Any, Concatenate, Literal, Self
 import uuid
 
 from anyenv.http.httpx_backend.module import get_httpx_module
@@ -32,6 +33,8 @@ from anyenv.text_sharing.base import ShareResult, TextSharer
 
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable, Coroutine
+
     from anyenv.text_sharing.base import Visibility
 
 
@@ -88,6 +91,24 @@ class Message:
         return cls(role=role, parts=[MessagePart(type="text", text=text)])
 
 
+def _with_client[**P, T](
+    method: Callable[Concatenate[OpenCodeSharer, P], Awaitable[T]],
+) -> Callable[Concatenate[OpenCodeSharer, P], Coroutine[Any, Any, T]]:
+    """Outside of ``async with``, run a method with a client of its own.
+
+    A client can't be used from two event loops, and each `share_sync` has its own.
+    """
+
+    @wraps(method)
+    async def wrapper(self: OpenCodeSharer, *args: P.args, **kwargs: P.kwargs) -> T:
+        if self._entered:
+            return await method(self, *args, **kwargs)
+        async with type(self)(api_url=self.api_url, timeout=self.timeout) as sharer:
+            return await method(sharer, *args, **kwargs)
+
+    return wrapper
+
+
 class OpenCodeSharer(TextSharer):
     """OpenCode text sharing service.
 
@@ -138,12 +159,14 @@ class OpenCodeSharer(TextSharer):
         self.timeout = timeout
         self._httpx = get_httpx_module()  # httpx2 preferred, legacy httpx as fallback
         self._client = self._httpx.AsyncClient(timeout=timeout)
+        self._entered = False
 
     @property
     def name(self) -> str:
         """Name of the sharing service."""
         return "OpenCode"
 
+    @_with_client
     async def share(
         self,
         content: str,
@@ -270,6 +293,7 @@ class OpenCodeSharer(TextSharer):
             msg = f"Failed to connect to OpenCode API: {e}"
             raise RuntimeError(msg) from e
 
+    @_with_client
     async def share_conversation(
         self,
         messages: list[Message],
@@ -415,6 +439,7 @@ class OpenCodeSharer(TextSharer):
             msg = f"Failed to connect to OpenCode API: {e}"
             raise RuntimeError(msg) from e
 
+    @_with_client
     async def delete_share(self, result: ShareResult) -> bool:
         """Delete a shared session.
 
@@ -449,9 +474,11 @@ class OpenCodeSharer(TextSharer):
         await self._client.aclose()
 
     async def __aenter__(self) -> Self:
+        self._entered = True
         return self
 
     async def __aexit__(self, *args: object) -> None:
+        self._entered = False
         await self.close()
 
 
