@@ -3,6 +3,7 @@
 from dataclasses import dataclass, field
 import inspect
 import platform
+import secrets
 from typing import TYPE_CHECKING, Any, Literal
 
 from ._quoting import powershell, powershell_script
@@ -13,11 +14,6 @@ if TYPE_CHECKING:
     from .base import CommandProtocol
 
 
-# Delimiters for parsing batched output
-DELIMITER = ":::CMDDELIM:::"
-EXIT_MARKER = ":::EXIT:"
-END_MARKER = ":::"
-
 # Runs one command of a Windows batch and prints its exit code. Only native programs set
 # $LASTEXITCODE (and nothing resets it): for cmdlets, `$?` tells whether the last one worked.
 # Defined once per batch, because cmd.exe takes at most 8191 characters.
@@ -25,7 +21,7 @@ _PS_RUN = (
     "function b($c) { $global:LASTEXITCODE = 0; "
     "try { . $c } catch { $global:ok = $false }; "
     "if ($LASTEXITCODE -eq 0 -and -not $ok) { $global:LASTEXITCODE = 1 }; "
-    f"Write-Host ('{EXIT_MARKER}' + $LASTEXITCODE + '{END_MARKER}') }}; "
+    "Write-Host ('%s' + $LASTEXITCODE + '%s') }; "
 )
 
 
@@ -70,6 +66,17 @@ class CommandBatch:
 
     platform: Literal["unix", "windows"] = field(default_factory=lambda: _detect_platform())
     _commands: list[PendingCommand] = field(default_factory=list)
+    _marker: str = field(default_factory=lambda: secrets.token_hex(8), repr=False)
+    """Part of the lines between the outputs, so that no output looks like one of them."""
+
+    @property
+    def _delimiter(self) -> str:
+        return f":::CMDDELIM:{self._marker}:::"
+
+    @property
+    def _exit_markers(self) -> tuple[str, str]:
+        """The text before and after an exit code."""
+        return f":::EXIT:{self._marker}:", ":::"
 
     def add(self, command: CommandProtocol, *args: Any, **kwargs: Any) -> CommandBatch:
         """Add a command with its arguments to the batch.
@@ -104,8 +111,9 @@ class CommandBatch:
         """Generate Unix/macOS batch command."""
         # Wrap each command to capture its exit code
         # Using subshell to isolate each command
-        parts = [f'({c.command_str}; echo "{EXIT_MARKER}$?{END_MARKER}")' for c in self._commands]
-        return f'; echo "{DELIMITER}"; '.join(parts)
+        start, end = self._exit_markers
+        parts = [f'({c.command_str}; echo "{start}$?{end}")' for c in self._commands]
+        return f'; echo "{self._delimiter}"; '.join(parts)
 
     def _create_windows_batch(self) -> str:
         """Generate Windows PowerShell batch command."""
@@ -118,8 +126,8 @@ class CommandBatch:
             parts.append(f"b {{{inner_cmd}; $global:ok = $?}}")
 
         # Join with delimiter output between commands
-        delimiter_cmd = f"Write-Host '{DELIMITER}'"
-        return powershell(_PS_RUN + f"; {delimiter_cmd}; ".join(parts))
+        delimiter_cmd = f"Write-Host '{self._delimiter}'"
+        return powershell(_PS_RUN % self._exit_markers + f"; {delimiter_cmd}; ".join(parts))
 
     def parse_batch_output(self, output: str) -> list[Any]:
         """Parse the combined output back to individual command results.
@@ -136,7 +144,7 @@ class CommandBatch:
             return []
 
         results = []
-        segments = output.split(DELIMITER)
+        segments = output.split(self._delimiter)
 
         for i, segment in enumerate(segments):
             if i >= len(self._commands):
@@ -163,11 +171,12 @@ class CommandBatch:
             Tuple of (cleaned output, exit code); without an exit code, the command
             did not run to its end: that's a failure (1)
         """
-        if EXIT_MARKER in segment:
-            parts = segment.rsplit(EXIT_MARKER, 1)
+        start, end = self._exit_markers
+        if start in segment:
+            parts = segment.rsplit(start, 1)
             cmd_output = parts[0]
             # Extract exit code, removing the end marker
-            exit_str = parts[1].split(END_MARKER)[0].strip()
+            exit_str = parts[1].split(end)[0].strip()
             try:
                 exit_code = int(exit_str)
             except ValueError:

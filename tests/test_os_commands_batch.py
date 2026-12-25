@@ -1,7 +1,10 @@
 """Tests for CommandBatch, with the shell of the current platform."""
 
 import subprocess
+import sys
 from typing import TYPE_CHECKING, Any
+
+import pytest
 
 from anyenv.os_commands import CommandBatch, get_os_command_provider
 from anyenv.os_commands._quoting import powershell_script
@@ -80,9 +83,10 @@ def test_partial_listing_is_kept() -> None:
     batch = CommandBatch(platform="unix")
     batch.add(provider.get_command("find"), "d", with_stats=False)
     batch.add(provider.get_command("find"), "d", with_stats=False)
-    found, nothing = batch.parse_batch_output(
-        "d/a\nd/b\n:::EXIT:1:::\n:::CMDDELIM:::\n:::EXIT:1:::\n"
-    )
+    start, end = batch._exit_markers  # noqa: SLF001
+    failed = f"{start}1{end}\n"
+    output = f"d/a\nd/b\n{failed}{batch._delimiter}\n{failed}"  # noqa: SLF001
+    found, nothing = batch.parse_batch_output(output)
     assert [e.path for e in found] == ["d/a", "d/b"]
     assert nothing is None
 
@@ -93,7 +97,8 @@ def test_missing_exit_code_is_a_failure() -> None:
     batch = CommandBatch(platform="windows")
     batch.add(provider.get_command("copy_path"), "a", "b")
     batch.add(provider.get_command("remove_path"), "a")
-    assert batch.parse_batch_output(":::EXIT::::\n:::CMDDELIM:::\n") == [False, False]
+    output = f"{''.join(batch._exit_markers)}\n{batch._delimiter}\n"  # noqa: SLF001
+    assert batch.parse_batch_output(output) == [False, False]
 
 
 def test_windows_batch_checks_every_command() -> None:
@@ -108,3 +113,33 @@ def test_windows_batch_checks_every_command() -> None:
     assert script.count("; b {") == 2  # noqa: PLR2004
     assert script.count("; $global:ok = $?}") == 2  # noqa: PLR2004
     assert "exit 1" not in script
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no such file names on Windows")
+def test_file_names_like_the_markers_in_a_shell(tmp_path: Path) -> None:
+    """What a command prints doesn't change where the results are split."""
+    provider = get_os_command_provider()
+    names = [":::CMDDELIM:::", ":::EXIT:0:::"]
+    for name in names:
+        (tmp_path / name).touch()
+    batch = CommandBatch()
+    batch.add(provider.get_command("find"), str(tmp_path), file_type="file", with_stats=False)
+    batch.add(provider.get_command("exists"), str(tmp_path / "missing"))
+    entries, exists = _run(batch)
+    assert sorted(e.name for e in entries) == names
+    assert exists is False
+
+
+def test_file_names_like_the_markers(tmp_path: Path) -> None:
+    """Also not a file name that looks like the line between two outputs."""
+    provider = get_os_command_provider("Linux")
+    batch = CommandBatch(platform="unix")
+    for path in ("a", "b"):
+        batch.add(provider.get_command("find"), path, with_stats=False)
+    start, end = batch._exit_markers  # noqa: SLF001
+    done = f"{start}0{end}\n"
+    names = ["a/:::CMDDELIM:::", "a/:::EXIT:0:::"]
+    output = "\n".join([*names, f"{done}{batch._delimiter}\nb/c\n{done}"])  # noqa: SLF001
+    first, second = batch.parse_batch_output(output)
+    assert [e.path for e in first] == names
+    assert [e.path for e in second] == ["b/c"]
