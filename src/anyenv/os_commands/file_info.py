@@ -137,7 +137,7 @@ class WindowsFileInfoCommand(FileInfoCommand):
             f"$item = Get-Item -LiteralPath {ps_literal(path)} -ErrorAction Stop; "
             "$item.Name + '||' + $item.Length + '||' + "
             "($item.GetType().Name) + '||' + "
-            "[int][double]::Parse($item.LastWriteTime.ToString('yyyyMMddHHmmss'))"
+            "[DateTimeOffset]::new($item.LastWriteTimeUtc).ToUnixTimeSeconds()"
         )
 
     def parse_command(self, output: str, path: str) -> FileInfo:

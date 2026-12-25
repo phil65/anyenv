@@ -1,10 +1,12 @@
 """Command batching for executing multiple commands in a single shell call."""
 
 from dataclasses import dataclass, field
+import inspect
 import platform
 from typing import TYPE_CHECKING, Any, Literal
 
 from ._quoting import powershell, powershell_script
+from .base import FindCommand, ListDirectoryCommand
 
 
 if TYPE_CHECKING:
@@ -15,6 +17,16 @@ if TYPE_CHECKING:
 DELIMITER = ":::CMDDELIM:::"
 EXIT_MARKER = ":::EXIT:"
 END_MARKER = ":::"
+
+# Runs one command of a Windows batch and prints its exit code. Only native programs set
+# $LASTEXITCODE (and nothing resets it): for cmdlets, `$?` tells whether the last one worked.
+# Defined once per batch, because cmd.exe takes at most 8191 characters.
+_PS_RUN = (
+    "function b($c) { $global:LASTEXITCODE = 0; "
+    "try { . $c } catch { $global:ok = $false }; "
+    "if ($LASTEXITCODE -eq 0 -and -not $ok) { $global:LASTEXITCODE = 1 }; "
+    f"Write-Host ('{EXIT_MARKER}' + $LASTEXITCODE + '{END_MARKER}') }}; "
+)
 
 
 @dataclass
@@ -34,6 +46,9 @@ class CommandBatch:
     This class allows you to combine multiple OS commands into a single
     shell invocation, reducing round-trips when commands are executed
     over a protocol (SSH, containers, etc.).
+
+    On Windows, cmd.exe refuses command lines of more than 8191 characters: split larger
+    batches (about 10 commands with long paths fit into one).
 
     Example:
         >>> provider = get_os_command_provider()
@@ -100,19 +115,11 @@ class CommandBatch:
             # Unwrap PowerShell commands; the batch re-wraps them as one script.
             inner_cmd = powershell_script(cmd.command_str) or cmd.command_str
 
-            # Build PowerShell script block that captures exit code
-            # Use try/catch to handle command failures gracefully
-            parts.append(
-                f"try {{ {inner_cmd} }} catch {{ }}; "
-                f"Write-Host '{EXIT_MARKER}' -NoNewline; "
-                f"Write-Host $LASTEXITCODE -NoNewline; "
-                f"Write-Host '{END_MARKER}'"
-            )
+            parts.append(f"b {{{inner_cmd}; $global:ok = $?}}")
 
         # Join with delimiter output between commands
         delimiter_cmd = f"Write-Host '{DELIMITER}'"
-        script = f"; {delimiter_cmd}; ".join(parts)
-        return powershell(script)
+        return powershell(_PS_RUN + f"; {delimiter_cmd}; ".join(parts))
 
     def parse_batch_output(self, output: str) -> list[Any]:
         """Parse the combined output back to individual command results.
@@ -122,7 +129,8 @@ class CommandBatch:
 
         Returns:
             List of parsed results, one per command in the batch,
-            in the same order they were added.
+            in the same order they were added. None for a command that failed and
+            whose parser does not take the exit code (e.g. file_info of a missing path).
         """
         if not self._commands:
             return []
@@ -152,7 +160,8 @@ class CommandBatch:
             segment: Raw output segment including exit code marker
 
         Returns:
-            Tuple of (cleaned output, exit code)
+            Tuple of (cleaned output, exit code); without an exit code, the command
+            did not run to its end: that's a failure (1)
         """
         if EXIT_MARKER in segment:
             parts = segment.rsplit(EXIT_MARKER, 1)
@@ -162,10 +171,10 @@ class CommandBatch:
             try:
                 exit_code = int(exit_str)
             except ValueError:
-                exit_code = 0
+                exit_code = 1
         else:
             cmd_output = segment
-            exit_code = 0
+            exit_code = 1
 
         return cmd_output.strip(), exit_code
 
@@ -181,38 +190,22 @@ class CommandBatch:
             exit_code: The command's exit code
 
         Returns:
-            The parsed result from the command's parser
+            The parsed result from the command's parser, or None (see `parse_batch_output`)
         """
-        # Most parsers take (output, exit_code) or (output, some_original_arg)
-        # We need to handle both cases
-
-        # Try the standard (output, exit_code) signature first
-        # Commands like WhichCommand, ExistsCommand, etc.
-        try:
-            # Check if the parse_command expects the original args
-            # FileInfoCommand.parse_command(output, path) needs the path
-            # ListDirectoryCommand.parse_command(output, path) needs the path
-            import inspect
-
-            sig = inspect.signature(pending.command.parse_command)
-            params = list(sig.parameters.keys())
-
-            # If second param is 'exit_code', pass exit_code
-            # Otherwise, pass the first positional arg from create_command
-            if len(params) >= 2:  # noqa: PLR2004
-                second_param = params[1]
-                if second_param == "exit_code":
-                    return pending.command.parse_command(output, exit_code)
-                if pending.args:
-                    # Pass the first arg (usually 'path')
-                    return pending.command.parse_command(output, pending.args[0])
-
-            # Fallback: just pass output
-            return pending.command.parse_command(output)
-
-        except Exception:  # noqa: BLE001
-            # Last resort fallback
-            return pending.command.parse_command(output, exit_code)
+        command = pending.command
+        params = list(inspect.signature(command.parse_command).parameters)
+        if "exit_code" in params:
+            return command.parse_command(output, exit_code)
+        # A listing is still useful if part of it failed (e.g. an unreadable subdirectory).
+        partial = bool(output) and isinstance(command, FindCommand | ListDirectoryCommand)
+        if exit_code != 0 and not partial:
+            return None
+        # The other parsers take the first argument of the command (its path), if any.
+        create = inspect.signature(command.create_command)
+        arguments = create.bind(*pending.args, **pending.kwargs).arguments
+        if len(params) > 1 and arguments:
+            return command.parse_command(output, next(iter(arguments.values())))
+        return command.parse_command(output)
 
     def clear(self) -> None:
         """Clear all pending commands from the batch."""
