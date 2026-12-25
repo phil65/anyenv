@@ -1,6 +1,7 @@
 """Tests for OS command implementations with subprocess execution."""
 
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -300,3 +301,26 @@ def test_dot_directories_filtering(provider: OSCommandProvider, temp_dir: Path):
     print(f"Dot entries: {[n for n in names if n in ('.', '..')]}")
     assert "." not in names
     assert ".." not in names
+
+
+def test_macos_find_output():
+    """BSD stat knows `%t` for a tab, and no backslash sequences."""
+    find = get_os_command_provider("Darwin").get_command("find")
+    stat_format = find.create_command("src").split("'")[1]
+    assert "\\" not in stat_format
+    lines = []
+    for path, size, kind, mode in [
+        ("src/a.py", "120", "Regular File", "-rw-r--r--"),
+        ("src/sub", "64", "Directory", "drwxr-xr-x"),
+        ("src/link", "4", "Symbolic Link", "lrwxr-xr-x"),
+    ]:
+        values = {"%N": path, "%z": size, "%m": "1767225600", "%HT": kind, "%Sp": mode, "%t": "\t"}
+        line = re.sub("%(N|z|m|HT|Sp|t)", lambda match: values[match[0]], stat_format)  # noqa: B023
+        assert "%" not in line
+        lines.append(line)
+    entries = find.parse_command("\n".join(lines))
+    assert [(e.name, e.path, e.type, e.size, e.timestamp, e.permissions) for e in entries] == [
+        ("a.py", "src/a.py", "file", 120, "1767225600", "-rw-r--r--"),
+        ("sub", "src/sub", "directory", 64, "1767225600", "drwxr-xr-x"),
+        ("link", "src/link", "link", 4, "1767225600", "lrwxr-xr-x"),
+    ]
