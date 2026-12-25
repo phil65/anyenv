@@ -1,6 +1,7 @@
 """Type validation functionality with graceful Pydantic fallbacks."""
 
 import collections.abc
+import contextlib
 import importlib.util
 import types
 from typing import TYPE_CHECKING, Any, cast, get_args, get_origin, is_typeddict
@@ -9,6 +10,8 @@ from anyenv.helpers import get_object_name
 
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from typing_extensions import TypeForm
 
 
@@ -25,7 +28,39 @@ _SEQUENCE_ORIGINS: frozenset[object] = frozenset({
 _MAPPING_ORIGINS: frozenset[object] = frozenset({dict, collections.abc.Mapping})
 
 
-def validate_json_data[T](data: Any, return_type: type[T] | types.UnionType | None = None) -> T:  # noqa: PLR0911
+def _validate(
+    data: Any,
+    validate_python: Callable[[Any], Any],
+    validate_json: Callable[[bytes], Any] | None,
+) -> Any:
+    """Validate parsed JSON with pydantic.
+
+    In strict mode, pydantic accepts dates, enums, tuples etc. in the form JSON has for them
+    only while it reads JSON. So if the data isn't valid, try again with it written as JSON.
+    """
+    from pydantic import ValidationError
+    from pydantic_core import to_json
+
+    try:
+        return validate_python(data)
+    except ValidationError:
+        if validate_json is None:
+            raise
+        try:
+            text = to_json(data)
+        except Exception:  # noqa: BLE001
+            text = None  # not from JSON
+        if text is None:
+            raise
+    return validate_json(text)
+
+
+def validate_json_data[T](  # noqa: PLR0911
+    data: Any,
+    return_type: type[T] | types.UnionType | None = None,
+    *,
+    strings: bool = True,
+) -> T:
     """Validate and convert data to the requested return type.
 
     Supports a wide range of types including:
@@ -40,6 +75,8 @@ def validate_json_data[T](data: Any, return_type: type[T] | types.UnionType | No
     Args:
         data: The data to validate
         return_type: The expected return type, or None for no validation
+        strings: Whether strings in the data may stand for dates, enums etc., as in JSON.
+            Matters for pydantic models in strict mode.
 
     Returns:
         The validated data
@@ -58,7 +95,8 @@ def validate_json_data[T](data: Any, return_type: type[T] | types.UnionType | No
 
             try:
                 adapter: TypeAdapter[Any] = TypeAdapter(cast("TypeForm[Any]", return_type))
-                return cast(T, adapter.validate_python(data))
+                validate_json = adapter.validate_json if strings else None
+                return cast(T, _validate(data, adapter.validate_python, validate_json))
             except Exception as e:
                 error_msg = f"Data doesn't match type {return_type}: {e}"
                 raise TypeError(error_msg) from e
@@ -75,6 +113,17 @@ def validate_json_data[T](data: Any, return_type: type[T] | types.UnionType | No
     if return_type in simple_types and not hasattr(return_type, "__origin__"):
         if isinstance(data, return_type):
             return data
+        # JSON has one type for all numbers and one for all sequences.
+        converted: Any = None
+        with contextlib.suppress(OverflowError, TypeError):  # too large, unhashable items
+            if return_type is float and type(data) is int:
+                converted = float(data)
+            elif return_type is tuple and isinstance(data, list):
+                converted = tuple(data)
+            elif return_type is set and isinstance(data, list):
+                converted = set(data)
+        if converted is not None:
+            return cast(T, converted)
         error_msg = f"Expected {return_type.__name__}, got {type(data).__name__}"
         raise TypeError(error_msg)
 
@@ -85,7 +134,9 @@ def validate_json_data[T](data: Any, return_type: type[T] | types.UnionType | No
             from pydantic import ValidationError
 
             try:
-                return return_type.model_validate(data)  # type: ignore
+                model: Any = return_type
+                validate_json = getattr(model, "model_validate_json", None) if strings else None
+                return cast(T, _validate(data, model.model_validate, validate_json))
             except ValidationError as e:
                 error_msg = f"Validation error for {return_type.__name__}: {e}"
                 raise TypeError(error_msg) from e
@@ -95,7 +146,8 @@ def validate_json_data[T](data: Any, return_type: type[T] | types.UnionType | No
 
         try:
             type_adapter: TypeAdapter[T] = TypeAdapter(return_type)
-            return type_adapter.validate_python(data)
+            validate_json = type_adapter.validate_json if strings else None
+            return cast(T, _validate(data, type_adapter.validate_python, validate_json))
         except Exception as e:
             expected = get_object_name(return_type, str(return_type))
             error_msg = f"Data doesn't match type {expected}: {e}"

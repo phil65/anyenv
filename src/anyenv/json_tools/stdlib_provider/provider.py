@@ -55,7 +55,7 @@ class StdLibProvider(JsonProviderBase):
                 column=exc.colno,
                 source_content=source_content,
             ) from exc
-        except (UnicodeDecodeError, ValueError) as exc:  # invalid UTF-8 or NaN/Infinity constant
+        except (ValueError, RecursionError) as exc:  # bad UTF-8, NaN/Infinity, too deep
             raise JsonLoadError(  # noqa: TRY003
                 f"Invalid JSON: {exc}", source_content=source_content
             ) from exc
@@ -90,6 +90,6 @@ class StdLibProvider(JsonProviderBase):
                 if "Out of range float" not in str(exc):
                     raise
                 return json.dumps(replace_non_finite_floats(data), **kwargs)
-        except (TypeError, ValueError) as exc:
+        except (TypeError, ValueError, RecursionError) as exc:
             error_msg = f"Cannot serialize to JSON: {exc}"
             raise JsonDumpError(error_msg) from exc

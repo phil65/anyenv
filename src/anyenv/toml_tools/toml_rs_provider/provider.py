@@ -54,7 +54,7 @@ class TomlRsProvider(TomlProviderBase):
                 source_path=error_source_path(source_path),
                 source_content=source_content,
             ) from exc
-        except UnicodeDecodeError as exc:  # TOML is UTF-8
+        except (UnicodeDecodeError, UnicodeEncodeError) as exc:  # TOML is UTF-8
             raise TomlLoadError(  # noqa: TRY003
                 f"Invalid TOML: {exc}",
                 source_path=error_source_path(source_path),

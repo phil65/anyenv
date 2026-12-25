@@ -1,15 +1,11 @@
 """Pydantic provider implementation."""
 
 from io import TextIOWrapper
-import logging
 from typing import Any
 
 from anyenv.json_tools.base import JsonDumpError, JsonLoadError, JsonProviderBase
 from anyenv.json_tools.stdlib_provider.provider import StdLibProvider
 from anyenv.json_tools.utils import handle_datetimes, prepare_numpy_arrays
-
-
-logger = logging.getLogger(__name__)
 
 
 def _extract_pydantic_error_info(exc: Exception) -> tuple[str, int | None, int | None]:
@@ -69,18 +65,8 @@ class PydanticProvider(JsonProviderBase):
         sort_keys: bool = False,
     ) -> str:
         """Dump data to JSON string using pydantic_core."""
-        from pydantic_core import to_json
+        from pydantic_core import to_json, to_jsonable_python
 
-        if sort_keys:
-            # https://github.com/pydantic/pydantic-core/pull/1637
-            logger.warning("Sorting dicts not yet supported with pydantic serializer")
-            return StdLibProvider().dump_json(
-                data,
-                indent=indent,
-                naive_utc=naive_utc,
-                serialize_numpy=serialize_numpy,
-                sort_keys=sort_keys,
-            )
         try:
             if naive_utc:
                 data = handle_datetimes(data, naive_utc=True)
@@ -88,6 +74,12 @@ class PydanticProvider(JsonProviderBase):
             if serialize_numpy:
                 data = prepare_numpy_arrays(data)
 
+            if (
+                sort_keys
+            ):  # not supported by pydantic: https://github.com/pydantic/pydantic-core/pull/1637
+                return StdLibProvider().dump_json(
+                    to_jsonable_python(data), indent=indent, sort_keys=True
+                )
             return to_json(data, indent=2 if indent else None, inf_nan_mode="null").decode()
         except Exception as exc:
             error_msg = f"Cannot serialize to JSON: {exc}"

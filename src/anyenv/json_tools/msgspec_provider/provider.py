@@ -56,6 +56,8 @@ class MsgSpecProvider(JsonProviderBase):
                 column=column,
                 source_content=source_content,
             ) from exc
+        except (UnicodeEncodeError, RecursionError) as exc:  # lone surrogate; too deep
+            raise JsonLoadError(f"Invalid JSON: {exc}") from exc  # noqa: TRY003
 
     @staticmethod
     def dump_json(
