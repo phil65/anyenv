@@ -2,13 +2,12 @@
 
 import asyncio
 from collections.abc import Callable, Sequence
-import contextlib
 import inspect
 from typing import TYPE_CHECKING, Any, Literal, ParamSpec, overload
 
 import anyio
 
-from anyenv._handlers import is_async_callable, keep_until_done
+from anyenv._handlers import call_handler, is_async_callable, is_same_handler, keep_until_done
 
 
 if TYPE_CHECKING:
@@ -71,7 +70,6 @@ class MultiEventHandler[HandlerT: Callable[..., Any], Mode: ExecutionMode = Defa
     ) -> None:
         self._handlers: list[HandlerT] = []
         self._wrapped_handlers: list[Callable[..., Awaitable[Any]]] = []
-        self._handler_mapping: dict[HandlerT, Callable[..., Awaitable[Any]]] = {}
         self._mode: Mode = mode
         self._debounce_delay = debounce_delay
         # The round still in its delay (a new call replaces it), the callers waiting
@@ -223,7 +221,7 @@ class MultiEventHandler[HandlerT: Callable[..., Any], Mode: ExecutionMode = Defa
 
         Both sync and async handlers are supported.
         """
-        if handler in self._handlers:
+        if self._find_handler(handler) is not None:
             return
 
         # Check if handler is already async (function or callable class)
@@ -235,7 +233,6 @@ class MultiEventHandler[HandlerT: Callable[..., Any], Mode: ExecutionMode = Defa
 
         self._handlers.append(handler)
         self._wrapped_handlers.append(wrapped_handler)
-        self._handler_mapping[handler] = wrapped_handler
 
     def remove_handler(self, handler: HandlerT) -> None:
         """Remove a handler from the manager.
@@ -243,21 +240,19 @@ class MultiEventHandler[HandlerT: Callable[..., Any], Mode: ExecutionMode = Defa
         Note: For sync handlers, you must pass the original sync function,
         not the wrapped async version.
         """
-        if handler not in self._handlers:
-            return
+        # The two lists run in parallel.
+        if (index := self._find_handler(handler)) is not None:
+            del self._handlers[index]
+            del self._wrapped_handlers[index]
 
-        with contextlib.suppress(ValueError):
-            # Remove from all tracking structures
-            wrapped_handler = self._handler_mapping[handler]
-            self._handlers.remove(handler)
-            self._wrapped_handlers.remove(wrapped_handler)
-            del self._handler_mapping[handler]
+    def _find_handler(self, handler: HandlerT) -> int | None:
+        return next((i for i, h in enumerate(self._handlers) if is_same_handler(h, handler)), None)
 
     def _wrap_sync_handler(self, handler: HandlerT) -> Callable[..., Awaitable[Any]]:
         """Wrap a synchronous handler to work with async interface."""
 
         async def async_wrapper(*args: Any, **kwargs: Any) -> Any:
-            return handler(*args, **kwargs)
+            return await call_handler(handler, *args, **kwargs)
 
         return async_wrapper
 
@@ -265,7 +260,6 @@ class MultiEventHandler[HandlerT: Callable[..., Any], Mode: ExecutionMode = Defa
         """Remove all handlers."""
         self._handlers.clear()
         self._wrapped_handlers.clear()
-        self._handler_mapping.clear()
 
     @property
     def mode(self) -> Mode:
