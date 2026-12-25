@@ -30,7 +30,20 @@ class BiomeFormatter(LanguageFormatter):
 
     @property
     def pygments_lexers(self) -> list[str]:
-        return ["typescript", "ts", "javascript", "js", "jsx", "tsx", "json"]
+        return ["typescript", "ts", "javascript", "js", "jsx", "tsx", "json", "jsonc"]
+
+    @property
+    def language_extensions(self) -> dict[str, str]:
+        return {
+            "typescript": ".ts",
+            "ts": ".ts",
+            "tsx": ".tsx",
+            "javascript": ".js",
+            "js": ".js",
+            "jsx": ".jsx",
+            "json": ".json",
+            "jsonc": ".jsonc",
+        }
 
     async def format(self, path: Path) -> FormatResult:
         cmd = ["biome", "format", "--write", str(path)]
@@ -76,7 +89,21 @@ class PrettierFormatter(LanguageFormatter):
 
     @property
     def pygments_lexers(self) -> list[str]:
-        return ["html", "css", "scss", "less", "markdown", "md", "yaml", "graphql"]
+        return ["html", "css", "scss", "less", "markdown", "md", "yaml", "yml", "graphql"]
+
+    @property
+    def language_extensions(self) -> dict[str, str]:
+        return {
+            "html": ".html",
+            "css": ".css",
+            "scss": ".scss",
+            "less": ".less",
+            "markdown": ".md",
+            "md": ".md",
+            "yaml": ".yaml",
+            "yml": ".yml",
+            "graphql": ".graphql",
+        }
 
     async def format(self, path: Path) -> FormatResult:
         cmd = ["prettier", "--write", str(path)]
