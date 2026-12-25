@@ -1,6 +1,7 @@
 """Tests for the language formatters."""
 
 from pathlib import Path
+import sys
 from unittest.mock import MagicMock
 
 import pytest
@@ -220,6 +221,9 @@ async def test_rust_formatter_edition_and_clippy_commands(tmp_path: Path):
 
     from anyenv.language_formatters._systems import RustFormatter
 
+    main_rs = str(Path("crates/demo/src/main.rs"))  # backslashes on Windows
+    manifest = str(Path("crates/demo/Cargo.toml"))
+
     (tmp_path / "Cargo.toml").write_text(
         '[workspace.package]\nedition = "2024"\n', encoding="utf-8"
     )
@@ -238,12 +242,12 @@ async def test_rust_formatter_edition_and_clippy_commands(tmp_path: Path):
     # 1. format() resolves workspace-inherited edition and passes --edition 2024
     await rust.format(Path("crates/demo/src/main.rs"))
     fmt_parts = shlex.split(env.commands[-1])
-    assert fmt_parts == ["rustfmt", "--edition", "2024", "crates/demo/src/main.rs"]
+    assert fmt_parts == ["rustfmt", "--edition", "2024", main_rs]
 
     # 2. lint() runs cargo clippy --manifest-path without extra file args
     await rust.lint(Path("crates/demo/src/main.rs"), fix=False)
     lint_parts = shlex.split(env.commands[-1])
-    assert lint_parts == ["cargo", "clippy", "--manifest-path", "crates/demo/Cargo.toml"]
+    assert lint_parts == ["cargo", "clippy", "--manifest-path", manifest]
 
     # 3. lint(fix=True) adds --fix --allow-dirty --allow-staged --allow-no-vcs
     await rust.lint(Path("crates/demo/src/main.rs"), fix=True)
@@ -256,7 +260,7 @@ async def test_rust_formatter_edition_and_clippy_commands(tmp_path: Path):
         "--allow-staged",
         "--allow-no-vcs",
         "--manifest-path",
-        "crates/demo/Cargo.toml",
+        manifest,
     ]
 
     # 4. lint_string() uses rustfmt --check, never cargo clippy (even when Cargo.toml exists)
@@ -274,7 +278,7 @@ async def test_rust_formatter_edition_and_clippy_commands(tmp_path: Path):
         "rustfmt",
         "--edition",
         "2021",
-        "crates/demo/src/main.rs",
+        main_rs,
     ]
 
     # 6. Standalone file without Cargo.toml defaults to edition 2024 and lints with rustfmt
@@ -297,6 +301,9 @@ async def test_rust_formatter_edition_and_clippy_commands(tmp_path: Path):
     assert shlex.split(standalone_env.commands[-1]) == ["rustfmt", "--edition", "2024", "solo.rs"]
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="commands are quoted for a POSIX shell, not for cmd.exe"
+)
 async def test_rust_formatter_real_cli(tmp_path: Path):
     """Real rustfmt and cargo clippy succeed on Rust 2024 code and async fn strings."""
     import shutil
