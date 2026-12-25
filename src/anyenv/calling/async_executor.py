@@ -4,6 +4,7 @@ import asyncio
 from collections import defaultdict
 from concurrent.futures.thread import ThreadPoolExecutor  # not the lazy facade (3.15)
 import contextlib
+import contextvars
 from functools import wraps
 import inspect
 import queue
@@ -21,7 +22,7 @@ from typing import (
 )
 import warnings
 
-from anyenv._handlers import call_handler
+from anyenv._handlers import call_handler, is_same_handler
 from anyenv.calling.multieventhandler import MultiEventHandler
 
 
@@ -116,7 +117,8 @@ class _Producer:
         self.task: asyncio.Task[Any] | None = None
 
     def start(self) -> None:
-        self.thread = threading.Thread(target=self._run, daemon=True)
+        context = contextvars.copy_context()  # threads start with an empty one
+        self.thread = threading.Thread(target=context.run, args=(self._run,), daemon=True)
         self.thread.start()
 
     async def _put(self, item: Any) -> bool:
@@ -284,11 +286,9 @@ class AsyncExecutor[**P, T]:
                 stacklevel=2,
             )
 
-            def run_coro() -> T:
-                return asyncio.run(coro)
-
+            context = contextvars.copy_context()
             with ThreadPoolExecutor() as executor:
-                return executor.submit(run_coro).result()
+                return executor.submit(context.run, asyncio.run, coro).result()
 
     def task(self, *args: P.args, **kwargs: P.kwargs) -> asyncio.Task[T]:
         """Create a Task for concurrent execution."""
@@ -377,7 +377,7 @@ class EventFilteredConnection[E]:
         # Check if handler is already connected for these types
         handlers_list = self._executor._filtered_handlers[self._event_types]  # noqa: SLF001
         for original_handler, _ in handlers_list:
-            if original_handler is handler:
+            if is_same_handler(original_handler, handler):
                 return
 
         # Create filtered handler wrapper
@@ -398,7 +398,7 @@ class EventFilteredConnection[E]:
         handlers_list = self._executor._filtered_handlers[self._event_types]  # noqa: SLF001
 
         for i, (original_handler, filtered_handler) in enumerate(handlers_list):
-            if original_handler is handler:
+            if is_same_handler(original_handler, handler):
                 # Remove from observer system and our tracking
                 self._executor._observers.remove_handler(filtered_handler)  # noqa: SLF001
                 handlers_list.pop(i)
@@ -542,7 +542,7 @@ class AsyncIteratorExecutor[**P, T]:
         found_and_removed = False
         for event_types, handlers_list in list(self._filtered_handlers.items()):
             for i, (original_handler, filtered_handler) in enumerate(handlers_list):
-                if original_handler is handler:
+                if is_same_handler(original_handler, handler):
                     self._observers.remove_handler(filtered_handler)
                     handlers_list.pop(i)
                     if not handlers_list:

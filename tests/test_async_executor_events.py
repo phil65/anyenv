@@ -2,11 +2,15 @@
 
 import asyncio
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
 from anyenv.calling.async_executor import function_spawner, method_spawner
+
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator
 
 
 @dataclass
@@ -377,3 +381,52 @@ async def test_filtered_handlers_with_async_call():
 # Run tests if executed directly
 if __name__ == "__main__":
     pytest.main(["-v", __file__])
+
+
+@pytest.mark.parametrize("filtered", [False, True])
+async def test_bound_methods_are_connected_once_and_can_be_disconnected(filtered: bool):
+    """Each access of a method gives another object."""
+
+    class View:
+        def __init__(self) -> None:
+            self.calls: list[Any] = []
+
+        def on_event(self, event: Any) -> None:
+            self.calls.append(event)
+
+    @method_spawner
+    async def run(self: Any, value: int) -> int:
+        return value
+
+    @method_spawner
+    async def stream(self: Any, value: int) -> AsyncIterator[int]:
+        yield value
+
+    agent_type = type("Agent", (), {"run": run, "stream": stream})
+    agent, view = agent_type(), View()
+    for executor in (agent.run, agent.stream):
+        source = executor[int] if filtered else executor
+        source.connect(view.on_event)
+        source.connect(view.on_event)
+        await executor.task(1)
+        assert view.calls == [1]
+        source.disconnect(view.on_event)
+        await executor.task(2)
+        assert view.calls == [1]
+        view.calls.clear()
+
+
+async def test_bound_method_with_a_filter_function_can_be_disconnected():
+    """``connect(..., event_filter=...)`` and ``disconnect()``."""
+    calls: list[int] = []
+
+    @function_spawner
+    async def stream() -> AsyncIterator[int]:
+        yield 1
+        yield 2
+
+    stream.connect(calls.append, event_filter=lambda value: value > 1)
+    await stream.task()
+    stream.disconnect(calls.append)
+    await stream.task()
+    assert calls == [2]

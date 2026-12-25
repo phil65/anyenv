@@ -141,7 +141,8 @@ async def gather[T](
 
     Like `asyncio.gather`, a failure raises the failing awaitable's own exception
     (the first one, if several fail), not an ExceptionGroup; the others are
-    cancelled. Cancellation is never returned as a result.
+    cancelled. Cancellation is never returned as a result: if one of the awaitables
+    was cancelled, this raises CancelledError.
 
     Args:
         *coros_or_futures: Awaitables (coroutines or futures) to run concurrently
@@ -165,11 +166,19 @@ async def gather[T](
                             results[idx] = exc
                         else:
                             raise
+                    except asyncio.CancelledError as exc:
+                        task = asyncio.current_task()
+                        if task is not None and task.cancelling():
+                            raise  # by the task group, or from outside
+                        # The awaitable itself was cancelled; a task group ignores that.
+                        raise _CallCancelledError from exc
 
                 tg.start_soon(run_and_store)
     except BaseExceptionGroup as group:
         # The task group's own wrapper: its members are the children's exceptions.
         error = group.exceptions[0]
+        if isinstance(error, _CallCancelledError):
+            error = asyncio.CancelledError()
     if error is not None:
         # Raised outside the except block, so its __context__ stays its own.
         raise error
@@ -342,21 +351,13 @@ async def call_and_gather[T](
 
         async def limited(awaitable: Awaitable[T]) -> T:
             async with semaphore:
-                try:
-                    return await awaitable
-                except asyncio.CancelledError as exc:
-                    task = asyncio.current_task()
-                    if task is not None and task.cancelling():
-                        raise  # by the task group, or from outside
-                    raise _CallCancelledError from exc
+                return await awaitable
 
         awaitables = [limited(coro) for coro in coros]
     try:
         if return_exceptions:
             return await gather(*awaitables, return_exceptions=True)
         return await gather(*awaitables, return_exceptions=False)
-    except _CallCancelledError:
-        raise asyncio.CancelledError from None
     finally:
         # Close those that never started ("coroutine ... was never awaited").
         for awaitable in (*awaitables, *coros):

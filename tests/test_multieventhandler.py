@@ -1,6 +1,7 @@
 """Tests for MultiEventHandler debouncing."""
 
 import asyncio
+import dataclasses
 import gc
 
 import pytest
@@ -121,3 +122,53 @@ async def test_handler_task_error_is_logged():
     await asyncio.sleep(0)  # its done callbacks run
     gc.collect()
     assert [type(e) for e in logged] == [ValueError]
+
+
+async def test_coroutine_returned_by_a_sync_handler_is_awaited():
+    """E.g. a lambda around an async function."""
+    saved: list[int] = []
+
+    async def save(value: int) -> str:
+        saved.append(value)
+        return "saved"
+
+    handlers = MultiEventHandler([lambda value: save(value)])
+    assert await handlers(1) == ["saved"]
+    (task,) = await handlers.call_handlers("task", value=2)
+    assert await task == "saved"
+    assert saved == [1, 2]
+
+
+@dataclasses.dataclass
+class Counter:
+    """A handler without a hash, which is equal to others with the same count."""
+
+    count: int = 0
+
+    def __call__(self, _value: int) -> None:
+        """Count."""
+        self.count += 1
+
+
+async def test_handlers_without_hash():
+    """Each one is a handler of its own, and can be removed."""
+    first, second = Counter(), Counter()
+    handlers = MultiEventHandler([first, second, first])
+    await handlers(1)
+    assert (first.count, second.count) == (1, 1)
+    handlers.remove_handler(second)
+    handlers.remove_handler(Counter(1))
+    await handlers(1)
+    assert (first.count, second.count) == (2, 1)
+    handlers.remove_handler(first)
+    assert not handlers
+
+
+async def test_bound_methods_are_added_once_and_can_be_removed():
+    """Each access of a method gives another object."""
+    calls: list[int] = []
+    handlers = MultiEventHandler([calls.append, calls.append])
+    await handlers(1)
+    assert calls == [1]
+    handlers.remove_handler(calls.append)
+    assert not handlers

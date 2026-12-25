@@ -74,8 +74,28 @@ async def _call_in_thread(callback: Callable[..., Any], *args: Any) -> Any:
     return await result if inspect.iscoroutine(result) else result
 
 
+class _SignalStore(dict["Signal[*tuple[Any, ...]]", BoundSignal[*tuple[Any, ...]]]):
+    """The bound signals of one object (its ``owner``), kept in the object's ``__dict__``."""
+
+    __slots__ = ("owner",)
+
+    def __init__(self, owner: object = None) -> None:
+        # Weak: a store that is never connected to anything makes no reference cycle.
+        self.owner = ref(owner) if owner is not None else None
+
+    def __reduce__(self) -> tuple[type[_SignalStore], tuple[()]]:
+        # A deep-copied or unpickled object starts without connections.
+        return _SignalStore, ()
+
+
+_STORE = "_anyenv_signals"
+
+
 class Signal[*Ts]:
     """Descriptor: define at class level, get BoundSignal per instance.
+
+    The connections live on the instance, so an object whose handlers refer back to it
+    is an ordinary reference cycle for the garbage collector.
 
     Example:
         class MyClass:
@@ -86,6 +106,7 @@ class Signal[*Ts]:
 
     def __init__(self) -> None:
         self._name: str = ""
+        # Only for objects without a __dict__ (classes with __slots__).
         self._bound_signals: dict[int, BoundSignal[*Ts]] = {}
         self._weak_refs: dict[int, ref[object]] = {}
 
@@ -96,6 +117,21 @@ class Signal[*Ts]:
         if obj is None:
             # Class-level access - return a dummy for introspection
             return BoundSignal()
+        attributes = getattr(obj, "__dict__", None)
+        if not isinstance(attributes, dict):
+            return self._get_slotted(obj)
+        store = attributes.get(_STORE)
+        if store is None or store.owner is None or store.owner() is not obj:
+            # None yet, or one that copy.copy() took over from another object.
+            new = _SignalStore(obj)
+            if store is None:
+                store = attributes.setdefault(_STORE, new)  # two threads: the first one wins
+            else:
+                store = attributes[_STORE] = new
+        # setdefault: if two threads get here, both use the one stored first.
+        return store.get(self) or store.setdefault(self, BoundSignal[*Ts]())
+
+    def _get_slotted(self, obj: object) -> BoundSignal[*Ts]:
         obj_id = id(obj)
         if obj_id not in self._bound_signals:
             # setdefault: if two threads get here, both use the one stored first.

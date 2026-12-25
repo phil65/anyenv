@@ -144,3 +144,17 @@ async def test_call_and_gather_rejects_a_limit_below_one():
     """A limit of 0 would never start a call."""
     with pytest.raises(ValueError, match="at least 1"):
         await anyenv.call_and_gather([ok], limit=0)
+
+
+@pytest.mark.parametrize("return_exceptions", [False, True])
+async def test_gather_raises_when_an_awaitable_was_cancelled(return_exceptions: bool):
+    """Like asyncio.gather, instead of returning None for it."""
+    task = asyncio.create_task(asyncio.sleep(9))
+    asyncio.get_running_loop().call_soon(task.cancel)
+    with pytest.raises(asyncio.CancelledError):
+        await anyenv.gather(task, ok(), return_exceptions=return_exceptions)
+    with pytest.raises(asyncio.CancelledError):
+        await anyenv.call_and_gather([lambda: task, ok], return_exceptions=return_exceptions)
+    current = asyncio.current_task()
+    assert current
+    assert not current.cancelling()

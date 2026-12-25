@@ -1,13 +1,20 @@
 """Tests for Signal / BoundSignal."""
 
 import asyncio
+import copy
+import dataclasses
 import gc
-from typing import Any
+import pickle
+from typing import TYPE_CHECKING, Any
 import weakref
 
 import pytest
 
 from anyenv.signals import Signal
+
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 
 class Model:
@@ -156,3 +163,85 @@ async def test_emit_bg_tasks_survive_garbage_collection():
     assert future is not None, "the handler's task was garbage-collected"
     future.set_result(None)
     await asyncio.wait_for(finished.wait(), 1)
+
+
+@dataclasses.dataclass(frozen=True)
+class FrozenModel:
+    """Has a signal, but no attributes can be set."""
+
+    value: int = 1
+    changed = Signal[int]()
+
+
+class SlottedModel:
+    """Has a signal, but no ``__dict__``."""
+
+    __slots__ = ("__weakref__", "calls")
+    changed = Signal[int]()
+
+    def __init__(self) -> None:
+        self.calls: list[int] = []
+
+
+class SelfConnected:
+    """Handles its own signal."""
+
+    changed = Signal[int]()
+
+    def __init__(self) -> None:
+        self.calls: list[int] = []
+        self.changed.connect(self.on_changed)
+
+    def on_changed(self, value: int) -> None:
+        """Note the value."""
+        self.calls.append(value)
+
+
+async def test_objects_whose_handlers_refer_back_are_freed():
+    """The handlers live as long as the object, not the other way round."""
+    model = SelfConnected()
+    await model.changed.emit(1)
+    assert model.calls == [1]
+    first, second = Model(), Model()
+    first.other = second  # type: ignore[attr-defined]  # ty: ignore[unresolved-attribute]
+    second.changed.connect(lambda _value, first=first: None)
+    refs = [weakref.ref(obj) for obj in (model, first, second)]
+    del model, first, second
+    gc.collect()
+    assert [ref() for ref in refs] == [None] * 3
+
+
+@pytest.mark.parametrize("cls", [Model, FrozenModel, SlottedModel])
+async def test_connections_belong_to_one_object(cls: type[Any]):
+    """Each object has connections of its own."""
+    first, second = cls(), cls()
+    calls: list[int] = []
+    first.changed.connect(calls.append)
+    assert first.changed is first.changed
+    await first.changed.emit(1)
+    await second.changed.emit(2)
+    assert calls == [1]
+
+
+@pytest.mark.parametrize(
+    "duplicate", [copy.copy, copy.deepcopy, lambda obj: pickle.loads(pickle.dumps(obj))]
+)
+async def test_copied_objects_have_no_connections(duplicate: Callable[[Any], Any]):
+    """A copy doesn't share the connections, and changes nothing for the original."""
+    original = SelfConnected()
+    copied = duplicate(original)
+    copied.calls = []
+    await copied.changed.emit(1)
+    assert copied.calls == original.calls == []
+    copied.changed.connect(copied.on_changed)
+    await copied.changed.emit(2)
+    await original.changed.emit(3)
+    assert (copied.calls, original.calls) == ([2], [3])
+
+
+def test_frozen_dataclasses_with_connections_stay_equal():
+    """The connections are no field."""
+    connected = FrozenModel()
+    connected.changed.connect(print)
+    assert connected == FrozenModel()
+    assert dataclasses.asdict(connected) == {"value": 1}
