@@ -8,6 +8,7 @@ options) and raise anyenv's own errors (``JsonLoadError`` & co.), never the back
 import dataclasses
 import datetime as dt
 import enum
+from importlib.util import find_spec
 import io
 import os
 import subprocess
@@ -40,6 +41,8 @@ if TYPE_CHECKING:
 
 
 JSON_BACKENDS: list[JsonBackend] = ["orjson", "pydantic", "msgspec", "stdlib"]
+# There are no wheels of meteorjson for free-threaded Python.
+INSTALLED_JSON_BACKENDS = [b for b in JSON_BACKENDS if b != "orjson" or find_spec("meteorjson")]
 TOML_BACKENDS: list[TomlBackend] = ["toml_rs", "rtoml", "tomllib"]
 TOML_WRITERS: list[TomlBackend] = ["toml_rs", "rtoml", "tomllib"]  # tomllib: tomli-w
 DATA = {"b": 1, "a": [1, 2.5, None, True, "ü"], "nested": {"z": {}, "y": []}}
@@ -370,7 +373,7 @@ FILE_TYPES: list[Callable[[bytes], Any]] = [
 @pytest.mark.parametrize("file_type", FILE_TYPES)
 def test_load_from_file_objects(file_type: Callable[[bytes], Any], tmp_path: Path) -> None:
     """Any file object, text or binary, and other bytes-like objects."""
-    for json_backend in JSON_BACKENDS:
+    for json_backend in INSTALLED_JSON_BACKENDS:
         assert load_json(file_type('["ü"]'.encode()), backend=json_backend) == ["ü"]
     for toml_backend in TOML_BACKENDS:
         assert load_toml(file_type('a = "ü"'.encode()), backend=toml_backend) == {"a": "ü"}
@@ -391,7 +394,7 @@ def test_load_from_other_objects_raises_load_error(data: Any) -> None:
     for toml_backend in TOML_BACKENDS:
         with pytest.raises(TomlLoadError, match="Expected text, bytes, a file object or a path"):
             load_toml(data, backend=toml_backend)
-    for json_backend in JSON_BACKENDS:
+    for json_backend in INSTALLED_JSON_BACKENDS:
         with pytest.raises(JsonLoadError, match="Expected text, bytes, a file object or a path"):
             load_json(data, backend=json_backend)
 
@@ -417,6 +420,7 @@ def test_json_other_keys(backend: JsonBackend) -> None:
 
 def test_json_unsupported_keys_and_values_still_fail() -> None:
     """The second try of the orjson backend is only for other keys."""
+    pytest.importorskip("meteorjson")
     for data in ({(1, 2): 3}, {1: object()}, {"a": object()}):
         with pytest.raises(JsonDumpError):
             dump_json(data, backend="orjson")
