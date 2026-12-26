@@ -407,6 +407,32 @@ async def test_requests_are_not_stored(httpx_flavour: str, server_url: str, tmp_
         assert {stat.filemode(file.stat().st_mode) for file in files} == {"-rw-------"}
 
 
+async def test_redirected_requests_are_not_stored(
+    httpx_flavour: str, server_url: str, tmp_path: Path
+) -> None:
+    """Of the URL after a redirect, only what doesn't sign it is stored."""
+    query = f"?test={httpx_flavour}_redirected"
+    url = f"{server_url}/redirect/redirect/plain{query}"
+    calls: list[tuple[str, dict[str, Any]]] = [
+        (url, {"api_key": "value-1", "auth_type": "query"}),
+        (url.replace("//", "//me:value-2@", 1), {}),
+        (url, {"headers": {"Cookie": "value-3", "X-Other": "value-4"}}),
+        (f"{url}&access_token=value-5", {}),
+    ]
+    for _ in range(2):
+        for target, options in calls:
+            response = await anyenv.get(target, cache=True, cache_dir=tmp_path, **options)
+            assert response.content == BODY
+    hits = {path: count for path, count in HITS.items() if query in path}
+    assert sum(count for path, count in hits.items() if path.startswith("/plain")) == len(calls)
+    stored = b"".join(
+        file.read_bytes() for file in tmp_path.iterdir() if file.name.startswith(CACHE_DB_NAME)
+    )
+    assert BODY in stored
+    assert b"value-" not in stored
+    assert b"/redirect/" not in stored
+
+
 async def test_files_of_older_versions(
     url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

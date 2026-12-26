@@ -13,7 +13,8 @@ The storage and the transports here extend hishel's ``AsyncCacheTransport``:
   they are stored, so cache entries are portable between environments. It also
   stamps each stored response with the time it was fetched.
 - The storage keeps only the method of a request; its URL and headers are part of the key,
-  which is a hash.
+  which is a hash. After a redirect, the final URL is stored with the response, without
+  credentials and signatures.
 - ``GuardTransport`` sits above the cache, passes the requested TTL to hishel
   and validates every cache hit. A hit that is older than the requested TTL,
   uses an encoding this client cannot decode, or whose body cannot be read is
