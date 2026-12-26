@@ -91,7 +91,7 @@ class RtomlProvider(TomlProviderBase):
                 case str():
                     source_content = data
                     return rtoml.loads(data)
-        except Exception as exc:
+        except (rtoml.TomlParsingError, UnicodeDecodeError, UnicodeEncodeError) as exc:
             msg, line, column = _extract_rtoml_error_info(exc)
             raise TomlLoadError(  # noqa: TRY003
                 f"Invalid TOML: {msg}",
