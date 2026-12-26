@@ -12,6 +12,8 @@ from typing import TYPE_CHECKING, Any, Literal, TypeVarTuple, cast, overload
 import anyio
 from anyio import to_thread
 
+from anyenv._handlers import is_async_callable
+
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterable, Awaitable, Callable, Coroutine, Iterable
@@ -192,13 +194,13 @@ async def execute[T](
     **kwargs: Any,
 ) -> T:
     """Execute callable, handling both sync and async cases."""
-    if inspect.iscoroutinefunction(func):
-        return await func(*args, **kwargs)  # type: ignore[no-any-return]
-
-    if use_thread:
-        return await asyncio.to_thread(func, *args, **kwargs)  # type: ignore
-
-    return func(*args, **kwargs)  # type: ignore
+    if use_thread and not is_async_callable(func):
+        result = await asyncio.to_thread(func, *args, **kwargs)
+    else:
+        result = func(*args, **kwargs)
+    if inspect.isawaitable(result):
+        return await result
+    return result
 
 
 async def run_in_thread[T_Retval, *PosArgsT](
