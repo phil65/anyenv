@@ -210,6 +210,14 @@ def test_toml_load_sources(backend: TomlBackend, tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("backend", TOML_BACKENDS)
+def test_toml_missing_file(backend: TomlBackend, tmp_path: Path) -> None:
+    """A missing file is an I/O error across all TOML backends."""
+    provider = _toml_provider(backend)
+    with pytest.raises(FileNotFoundError):
+        provider.load_toml(tmp_path / "missing.toml")
+
+
+@pytest.mark.parametrize("backend", TOML_BACKENDS)
 def test_toml_invalid_input_raises_toml_load_error(backend: TomlBackend, tmp_path: Path) -> None:
     """Malformed TOML raises TomlLoadError with line, source and path."""
     provider = _toml_provider(backend)
