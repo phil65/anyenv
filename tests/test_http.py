@@ -604,6 +604,15 @@ async def test_download_redirect_to_other_origin_drops_bound_headers(
     assert "X-Token" not in json.loads(target.read_text())
 
 
+@pytest.mark.parametrize("path", ["/web/2024/https://example.com/", "/x?u=http://a", "/x#a://b"])
+async def test_url_inside_of_a_relative_path(server_url: str, path: str) -> None:
+    """As in the paths of web archives and proxies."""
+    async with anyenv.http_session(base_url=server_url) as s:
+        assert s.resolve(path) == f"{server_url}{path}"
+        assert s.resolve(path.removeprefix("/")) == f"{server_url}{path}"
+        assert s.resolve(f"HTTPS://example.com{path}") == f"HTTPS://example.com{path}"
+
+
 async def test_session_headers_without_base_url_go_everywhere(server_url: str) -> None:
     """Session headers without base url go everywhere."""
     async with anyenv.http_session(headers={"X-Token": "t"}):

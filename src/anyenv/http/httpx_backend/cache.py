@@ -22,6 +22,7 @@ import functools
 import hashlib
 import logging
 import pathlib
+import re
 import time
 from typing import TYPE_CHECKING, Any
 
@@ -44,6 +45,17 @@ CACHE_DB_NAME = "anyenv_cache_hishel2.db"
 
 STORED_AT_HEADER = "x-anyenv-stored-at"
 """Response header holding the UNIX time at which a cached response was fetched."""
+
+FINAL_URL_HEADER = "x-anyenv-url"
+"""Response header holding the URL of a cached response that came after a redirect."""
+
+_FIRST_URL = "anyenv_first_url"
+"""Entry of the ``caching`` extension: the URL before any redirect, to which ``key`` belongs."""
+
+_SIGNATURE_PARAM = re.compile(
+    r"x-(amz|goog)-.*|(.*[_-])?(api|access)?(key|token|secret|password|sig|signature|jwt|auth)",
+    re.IGNORECASE,
+)
 
 CACHEABLE_METHODS = frozenset({"GET", "HEAD"})
 _HOP_HEADERS = frozenset({"content-encoding", "content-length", "transfer-encoding"})
@@ -81,6 +93,14 @@ def cache_key(method: str, url: str, headers: Iterable[tuple[str, str]] = ()) ->
     )
     parts = [f"{method} {url}", *(f"{name}: {value}" for name, value in selecting)]
     return hashlib.sha256("\n".join(parts).encode()).hexdigest()
+
+
+def _lasting_url(url: httpx.URL) -> str:
+    """The URL without what signs it: that is for one request and soon outdated."""
+    kept = [(k, v) for k, v in url.params.multi_items() if not _SIGNATURE_PARAM.fullmatch(k)]
+    if len(kept) != len(url.params.multi_items()):
+        url = url.copy_with(params=kept or None)
+    return str(url.copy_with(username="", password="") if url.userinfo else url)
 
 
 def get_storage(
@@ -155,6 +175,10 @@ def get_cache_client_class(httpx_name: str, hishel_name: str) -> Callable[..., h
                     extensions=dict(response.extensions),
                 )
             response.headers[STORED_AT_HEADER] = repr(time.time())
+            response.headers.pop(FINAL_URL_HEADER, None)
+            first_url = request.extensions.get("caching", {}).get(_FIRST_URL)
+            if first_url not in (None, str(request.url)):
+                response.headers[FINAL_URL_HEADER] = _lasting_url(request.url)
             return response
 
         async def aclose(self) -> None:
@@ -182,6 +206,9 @@ def get_cache_client_class(httpx_name: str, hishel_name: str) -> Callable[..., h
             overrides = dict(request.extensions.get("caching", {}))
             overrides.setdefault("key", key)
             overrides.setdefault("ttl", self.ttl)
+            # httpx copies this to the request for the target of a redirect, whose answer is
+            # stored as that of the first URL.
+            overrides.setdefault(_FIRST_URL, str(request.url))
             request.extensions = {**request.extensions, "caching": overrides}
             key = overrides["key"]
 
@@ -193,6 +220,8 @@ def get_cache_client_class(httpx_name: str, hishel_name: str) -> Callable[..., h
                 await response.aclose()
                 await self._drop(key)
                 response = await self.cache_transport.handle_async_request(request)
+            elif final_url := response.headers.get(FINAL_URL_HEADER):
+                request.url = httpx_mod.URL(final_url)  # which is `response.url`
             return response
 
         async def _unusable_reason(self, response: httpx.Response) -> str | None:

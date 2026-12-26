@@ -30,7 +30,9 @@ class PythonRuffFormatter(LanguageFormatter):
 
     async def format(self, path: Path) -> FormatResult:
         cmd = ["ruff", "format", str(path)]
-        success, stdout, stderr, duration, error_type = await self._execute_command(cmd)
+        success, stdout, stderr, duration, error_type = await self._execute_command(
+            cmd, writes=path
+        )
         return FormatResult(
             success=success,
             output=stdout,
@@ -45,7 +47,9 @@ class PythonRuffFormatter(LanguageFormatter):
         if fix:
             cmd.extend(["--fix", "--unsafe-fixes"])
         cmd.append(str(path))
-        success, stdout, stderr, duration, error_type = await self._execute_command(cmd)
+        success, stdout, stderr, duration, error_type = await self._execute_command(
+            cmd, writes=path if fix else None
+        )
         return LintResult(
             success=success,
             output=stdout,
@@ -76,7 +80,9 @@ class PythonUvFormatter(LanguageFormatter):
 
     async def format(self, path: Path) -> FormatResult:
         cmd = ["uv", "run", "ruff", "format", str(path)]
-        success, stdout, stderr, duration, error_type = await self._execute_command(cmd)
+        success, stdout, stderr, duration, error_type = await self._execute_command(
+            cmd, writes=path
+        )
         return FormatResult(
             success=success,
             output=stdout,
@@ -91,7 +97,9 @@ class PythonUvFormatter(LanguageFormatter):
         if fix:
             cmd.extend(["--fix", "--unsafe-fixes"])
         cmd.append(str(path))
-        success, stdout, stderr, duration, error_type = await self._execute_command(cmd)
+        success, stdout, stderr, duration, error_type = await self._execute_command(
+            cmd, writes=path if fix else None
+        )
         return LintResult(
             success=success,
             output=stdout,

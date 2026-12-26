@@ -64,11 +64,20 @@ class _BoundCache(dict[int, Any]):
         return _BoundCache, ()
 
 
-def _bound_cache(instance: Any) -> _BoundCache:
+class _NoHandlers(MultiEventHandler[Any]):
+    """For executors of objects that can't store them: each access creates a new one."""
+
+    def add_handler(self, handler: Callable[..., Any]) -> None:
+        msg = 'The object has no place for handlers: add "__dict__" to the __slots__ of its class'
+        raise TypeError(msg)
+
+
+def _bound_cache(instance: Any) -> _BoundCache | None:
     """The instance's cache of bound executors, created once even across threads.
 
     ``copy.copy()`` also copies the reference to the original's cache: an object whose
-    cache has another owner gets one of its own.
+    cache has another owner gets one of its own. None if the object can't have one
+    (``__slots__`` without ``__dict__``).
     """
     cache: _BoundCache | None = getattr(instance, "_async_executor_cache", None)
     if cache is None or cache.owner is not instance:
@@ -76,7 +85,11 @@ def _bound_cache(instance: Any) -> _BoundCache:
             cache = getattr(instance, "_async_executor_cache", None)
             if cache is None or cache.owner is not instance:
                 cache = _BoundCache(instance)
-                instance._async_executor_cache = cache  # noqa: SLF001
+                try:
+                    # Not by a normal assignment, which frozen dataclasses refuse.
+                    object.__setattr__(instance, "_async_executor_cache", cache)
+                except AttributeError:
+                    return None
     return cache
 
 
@@ -172,6 +185,17 @@ class _Producer:
         if self.thread is not None and self.thread is not threading.current_thread():
             self.thread.join()
 
+    def discard_items(self) -> None:
+        """Replace what is left in the queue by its end, for threads that wait in ``get()``."""
+        with contextlib.suppress(queue.Empty):
+            while True:
+                self.queue.get_nowait()
+        self.end()
+
+    def end(self) -> None:
+        with contextlib.suppress(queue.Full):
+            self.queue.put_nowait(_END)
+
 
 class LazyAsyncIterator[T]:
     """Iterate an async generator synchronously, from a producer thread.
@@ -198,6 +222,7 @@ class LazyAsyncIterator[T]:
         item = self._producer.queue.get()
         if item is _END:
             self._finished = True
+            self._producer.end()  # other threads may be waiting for an item, too
             raise StopIteration
         if isinstance(item, _Failure):
             raise item.error
@@ -208,6 +233,7 @@ class LazyAsyncIterator[T]:
         self._finished = True
         self._producer.signal_stop()
         self._producer.join()
+        self._producer.discard_items()
 
     def __del__(self) -> None:
         # No join: a finalizer must not block (it may run in any thread).
@@ -240,6 +266,11 @@ class AsyncExecutor[**P, T]:
 
         # Cache bound instances per object instance to maintain observer state
         cache = _bound_cache(instance)
+        if cache is None:
+            single = type(self)(self._func, is_bound=self._is_bound)
+            single._instance = instance  # noqa: SLF001
+            single._observers = _NoHandlers()  # noqa: SLF001
+            return single
         cache_key = id(self)
         if cache_key not in cache:
             # Create bound wrapper to track instance
@@ -443,6 +474,11 @@ class AsyncIteratorExecutor[**P, T]:
 
         # Cache bound instances per object instance to maintain observer state
         cache = _bound_cache(instance)
+        if cache is None:
+            single = type(self)(self._func, is_bound=self._is_bound)
+            single._instance = instance  # noqa: SLF001
+            single._observers = _NoHandlers()  # noqa: SLF001
+            return single
         cache_key = id(self)
         if cache_key not in cache:
             # Create bound wrapper to track instance

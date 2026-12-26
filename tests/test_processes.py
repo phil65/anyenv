@@ -67,7 +67,8 @@ async def test_hard_kill_terminates_gracefully_first(tmp_path):
             sys.exit(0)
         signal.signal(signal.SIGTERM, on_term)
         print("ready", flush=True)
-        time.sleep(30)
+        for _ in range(300):  # a signal right before a sleep doesn't end it
+            time.sleep(0.1)
         """
     )
     proc = await create_process(sys.executable, "-c", script, stdout="pipe", start_new_session=True)
@@ -138,7 +139,8 @@ async def test_hard_kill_gives_group_children_the_graceful_timeout(tmp_path):
             sys.exit(0)
         signal.signal(signal.SIGTERM, on_term)
         print("ready", flush=True)
-        time.sleep(30)
+        for _ in range(300):  # a signal right before a sleep doesn't end it
+            time.sleep(0.1)
         """
     )
     proc, grandchild = await _start_group(script)
@@ -173,3 +175,67 @@ async def test_kill_process_group_ends_what_an_exited_leader_left():
     child = int(out)
     await kill_process_group(proc.pid, graceful_timeout=2)
     assert await _gone(child)
+
+
+async def test_hard_kill_does_not_wait_for_open_pipes():
+    """A daemon with a session of its own may keep them open."""
+    daemon = shlex.join([
+        sys.executable,
+        "-c",
+        "import os, time; os.setsid(); print(os.getpid(), flush=True); time.sleep(60)",
+    ])
+    proc = await create_shell_process(
+        f"{daemon} & exec sleep 60", stdout="pipe", start_new_session=True
+    )
+    assert proc.stdout
+    pid = int(await proc.stdout.readline())
+    try:
+        async with asyncio.timeout(20):
+            await hard_kill(proc, graceful_timeout=60)
+        assert proc.returncode == -signal.SIGTERM
+    finally:
+        os.kill(pid, signal.SIGKILL)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="needs a subreaper")
+def test_exited_children_that_nobody_reaps_are_not_waited_for(tmp_path):
+    """In many containers, PID 1 is a program that doesn't reap orphans."""
+    script = textwrap.dedent(
+        """
+        import asyncio, os
+        from anyenv.processes import create_shell_process, hard_kill, kill_process_group
+
+        FINISH = "trap 'sleep 0.3; echo > finished; exit' TERM; while :; do sleep 0.05; done"
+
+        async def main():
+            for command in ("sleep 60; true", f"({FINISH}) & sleep 60; true"):
+                proc = await create_shell_process(command, start_new_session=True)
+                await asyncio.sleep(0.3)
+                await hard_kill(proc, graceful_timeout=60)
+            print(os.listdir())
+            proc = await create_shell_process("sleep 60 & true", start_new_session=True)
+            await proc.wait()
+            await kill_process_group(proc.pid, graceful_timeout=60)
+            print("done")
+
+        asyncio.run(main())
+        """
+    )
+    # Orphans go to this program, which waits only for the one it has started.
+    reaper = textwrap.dedent(
+        """
+        import ctypes, subprocess, sys
+        PR_SET_CHILD_SUBREAPER = 36
+        assert ctypes.CDLL(None).prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) == 0
+        sys.exit(subprocess.Popen(sys.argv[1:]).wait())
+        """
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", reaper, sys.executable, "-c", script],
+        stdout=subprocess.PIPE,
+        text=True,
+        timeout=30,
+        check=False,
+        cwd=tmp_path,
+    )
+    assert result.stdout.splitlines() == ["['finished']", "done"]
