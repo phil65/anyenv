@@ -6,9 +6,11 @@ All requests go to a local test server which counts how often each path was hit.
 from collections import Counter
 import gzip
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import stat
+import sys
 import threading
 import time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 import pytest
@@ -345,3 +347,85 @@ async def test_cache_is_keyed_by_credentials(
     assert "bob" in bob
     assert await get("alice") == alice
     assert _hits(url) == 2  # noqa: PLR2004
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"auth_type": "basic", "auth_username": "me"},
+        {"auth_type": "query"},
+        {"auth_type": "header", "auth_header_name": "X-Other"},
+        "userinfo",
+        "cookie",
+    ],
+    ids=str,
+)
+async def test_cache_is_keyed_by_other_credentials(
+    options: dict[str, Any] | str, server_url: str, tmp_path: Path
+) -> None:
+    """Whatever carries them, each has an entry of its own."""
+    url = f"{server_url}/echo?test=keyed_{str(options)[-12:-2]}"
+    HITS.clear()
+    for _ in range(2):
+        for key in ("alice", "bob"):
+            target, kwargs = url, {}
+            if options == "userinfo":
+                target = url.replace("//", f"//me:{key}@")
+            elif options == "cookie":
+                kwargs = {"headers": {"Cookie": key}}
+            else:
+                assert isinstance(options, dict)
+                kwargs = {"api_key": key, **options}
+            await anyenv.get(target, cache=True, cache_dir=tmp_path, **kwargs)
+    assert sum(HITS.values()) == 2  # noqa: PLR2004
+
+
+async def test_requests_are_not_stored(httpx_flavour: str, server_url: str, tmp_path: Path) -> None:
+    """Only the method: the URL and the headers are part of the key, which is a hash."""
+    folder = tmp_path / "cache"
+    query = f"?test={httpx_flavour}_not_stored"
+    calls: list[tuple[str, dict[str, Any]]] = [
+        (f"{server_url}/plain{query}", {"api_key": "value-1"}),
+        (f"{server_url}/plain{query}", {"api_key": "value-2", "auth_type": "header"}),
+        (f"{server_url}/plain{query}", {"api_key": "value-3", "auth_type": "query"}),
+        (f"{server_url.replace('//', '//me:value-4@')}/plain{query}", {}),
+        (f"{server_url}/plain{query}", {"headers": {"Cookie": "value-5", "X-Other": "value-6"}}),
+    ]
+    for _ in range(2):
+        for url, options in calls:
+            assert await anyenv.get_bytes(url, cache=True, cache_dir=folder, **options) == BODY
+    assert sum(count for path, count in HITS.items() if query in path) == len(calls)
+
+    files = [file for file in folder.iterdir() if file.name.startswith(CACHE_DB_NAME)]
+    assert files
+    stored = b"".join(file.read_bytes() for file in files)
+    assert BODY in stored
+    assert b"value-" not in stored
+    assert query.encode() not in stored
+    if sys.platform != "win32":
+        assert stat.filemode(folder.stat().st_mode) == "drwx------"
+        assert {stat.filemode(file.stat().st_mode) for file in files} == {"-rw-------"}
+
+
+async def test_files_of_older_versions(
+    url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """They are deleted, and an existing file becomes private."""
+    import appdirs  # type: ignore[import-untyped]
+
+    old = ["anyenv_cache.db", "anyenv_cache_hishel2.db", "anyenv_cache_hishel2.db-wal"]
+    other = ["http_cache.db", "x_anyenv_cache.db"]
+    for name in (*old, *other):
+        (tmp_path / name).write_text("old")
+    (tmp_path / CACHE_DB_NAME).touch(mode=0o644)
+    assert await anyenv.get_bytes(url, cache=True, cache_dir=tmp_path) == BODY
+    names = {file.name for file in tmp_path.iterdir()}
+    assert names >= {CACHE_DB_NAME, *other}
+    assert not names.intersection(old)
+    if sys.platform != "win32":
+        assert stat.filemode((tmp_path / CACHE_DB_NAME).stat().st_mode) == "-rw-------"
+    # Another old name, which is not only ours
+    monkeypatch.setattr(appdirs, "user_cache_dir", lambda *_: str(tmp_path))
+    assert await anyenv.get_bytes(url, cache=True) == BODY
+    assert not (tmp_path / "http_cache.db").exists()
+    assert _hits(url) == 1

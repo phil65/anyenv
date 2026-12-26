@@ -7,17 +7,20 @@ decodes zstd via ``compression.zstd``) comes back as undecodable zstd bytes in a
 environment without zstd support. hishel also only applies a TTL when an entry is
 written, so a caller asking for a shorter TTL would still be served older data.
 
-The transports here wrap hishel's ``AsyncCacheTransport``:
+The storage and the transports here extend hishel's ``AsyncCacheTransport``:
 
 - ``DecodingTransport`` sits below the cache and decodes response bodies before
   they are stored, so cache entries are portable between environments. It also
   stamps each stored response with the time it was fetched.
+- The storage keeps only the method of a request; its URL and headers are part of the key,
+  which is a hash.
 - ``GuardTransport`` sits above the cache, passes the requested TTL to hishel
   and validates every cache hit. A hit that is older than the requested TTL,
   uses an encoding this client cannot decode, or whose body cannot be read is
   removed and fetched again instead of being returned (or raising).
 """
 
+import contextlib
 import functools
 import hashlib
 import logging
@@ -40,8 +43,10 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# Versioned name: hishel 2 refuses to open databases created by hishel 1.x.
-CACHE_DB_NAME = "anyenv_cache_hishel2.db"
+# Versioned name: a new one for each change of what is stored.
+CACHE_DB_NAME = "anyenv_cache_v3.db"
+_OLD_DB_NAMES = ("anyenv_cache_hishel2.db", "anyenv_cache.db")
+_OLD_DEFAULT_DB_NAME = "http_cache.db"  # also used by others, so only in our own directory
 
 STORED_AT_HEADER = "x-anyenv-stored-at"
 """Response header holding the UNIX time at which a cached response was fetched."""
@@ -107,13 +112,16 @@ def get_storage(
     cache_backend: CacheType, cache_dir: str | os.PathLike[str], cache_ttl: int
 ) -> hishel.AsyncSqliteStorage:
     """Return the hishel storage for a cache backend ("file" / "sqlite": on disk; "memory")."""
-    import hishel
-
     match cache_backend:
         case "sqlite" | "file":
             path = pathlib.Path(cache_dir) / CACHE_DB_NAME
-            path.parent.mkdir(parents=True, exist_ok=True)
-            return hishel.AsyncSqliteStorage(database_path=str(path), default_ttl=cache_ttl)
+            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            _remove_old_files(path.parent)
+            # Private, like the files that sqlite puts next to it with the same permissions.
+            with contextlib.suppress(OSError):  # then hishel doesn't cache
+                path.touch(mode=0o600)
+                path.chmod(0o600)
+            return _storage_class()(database_path=str(path), default_ttl=cache_ttl)
         case "memory":
             # Given as a path, hishel would create a file named ":memory:" in ./.cache.
             import sqlite3
@@ -121,10 +129,51 @@ def get_storage(
             import anysqlite
 
             conn = anysqlite.Connection(sqlite3.connect(":memory:", check_same_thread=False))
-            return hishel.AsyncSqliteStorage(connection=conn, default_ttl=cache_ttl)
+            return _storage_class()(connection=conn, default_ttl=cache_ttl)
         case _:
             msg = f"Invalid cache backend: {cache_backend}"
             raise ValueError(msg)
+
+
+def _remove_old_files(directory: pathlib.Path) -> None:
+    """Delete the databases of older versions, which are not used any more."""
+    from appdirs import user_cache_dir  # type: ignore[import-untyped]
+
+    names = _OLD_DB_NAMES
+    if directory == pathlib.Path(user_cache_dir("anyenv", False)):
+        names = (*names, _OLD_DEFAULT_DB_NAME)
+    for name in names:
+        for suffix in ("", "-wal", "-shm", "-journal"):
+            file = directory / f"{name}{suffix}"
+            try:
+                file.unlink(missing_ok=True)
+            except OSError:  # on Windows, while an older version uses it
+                logger.debug("Could not delete the old cache %s", file, exc_info=True)
+
+
+@functools.cache
+def _storage_class() -> type[hishel.AsyncSqliteStorage]:
+    import hishel
+
+    class Storage(hishel.AsyncSqliteStorage):
+        """Stores a response without the URL and the headers of its request.
+
+        They are not needed: the key stands for them, and hishel only compares the method.
+        """
+
+        async def create_entry(
+            self,
+            request: hishel.Request,
+            response: hishel.Response,
+            key: str,
+            *,
+            ttl: float | None = None,
+            tti: float | None = None,
+        ) -> hishel.Entry:
+            request = hishel.Request(method=request.method, url="")
+            return await super().create_entry(request, response, key, ttl=ttl, tti=tti)
+
+    return Storage
 
 
 def _content_codings(headers: httpx.Headers) -> list[str]:
@@ -216,7 +265,8 @@ def get_cache_client_class(httpx_name: str, hishel_name: str) -> Callable[..., h
             if not (response.extensions.get("caching") or {}).get("from_cache"):
                 return response
             if reason := await self._unusable_reason(response):
-                logger.debug("Discarding cached response for %s: %s", request.url, reason)
+                url = request.url
+                logger.debug("Discarding cached response for %s%s: %s", url.host, url.path, reason)
                 await response.aclose()
                 await self._drop(key)
                 response = await self.cache_transport.handle_async_request(request)

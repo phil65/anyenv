@@ -119,6 +119,21 @@ async def _drop_bound_headers_off_origin(request: Any) -> None:
             request.headers.pop(name, None)
 
 
+_HEADER_VALUE = re.compile(r"(?:[^\x00\s]+(?:[ \t]+[^\x00\s]+)*)?", re.ASCII)
+
+
+def _check_headers(headers: HeaderType) -> HeaderType:
+    """Refuse values that can't be sent, with an error that says which header it is."""
+    for name, value in headers.items():
+        if isinstance(value, str) and not _HEADER_VALUE.fullmatch(value):
+            msg = (
+                f"Request failed: the value of the header {name!r} contains control characters, "
+                "or white space at its beginning or end"
+            )
+            raise RequestError(msg)
+    return headers
+
+
 def _resolve_timeout(httpx_mod: ModuleType, timeout: float | None) -> Any:
     if timeout is _UNSET:
         return httpx_mod.Timeout(
@@ -351,7 +366,7 @@ class HttpSession:
             response = await self._client.request(
                 method,
                 target,
-                headers=headers,
+                headers=_check_headers(headers),
                 json=json,
                 data=data,
                 files=files,
@@ -429,12 +444,13 @@ class HttpSession:
         """
         url = self.resolve(url)
         self._parse(url)
+        request_headers = _check_headers(self._headers_for(url, headers))
         extra: dict[str, Any] = {} if timeout is _UNSET else {"timeout": timeout}
         if bound := self._origin_bound(url):
             extra["extensions"] = bound
         try:
             async with self._client.stream(
-                "GET", url, headers=self._headers_for(url, headers), **extra
+                "GET", url, headers=request_headers, **extra
             ) as response:
                 if 400 <= response.status_code < 600:  # noqa: PLR2004
                     await response.aread()
