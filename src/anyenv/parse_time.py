@@ -37,7 +37,7 @@ _MULTIPLIERS = {
 }
 
 # Compile patterns
-_SIGN_PATTERN = re.compile(r"\s*(?P<sign>[+|-])?\s*(?P<unsigned>.*$)")
+_SIGN_PATTERN = re.compile(r"\s*(?P<sign>[+-])?\s*(?P<unsigned>.*$)")
 _TIME_PATTERN = re.compile(rf"\s*{_TIME_FORMAT}\s*$", re.IGNORECASE)
 
 
@@ -74,12 +74,13 @@ def parse_time_period(period: str) -> timedelta:
     if match := _TIME_PATTERN.match(unsigned):
         dct = match.groupdict()
         matches = {k: v for k, v in dct.items() if v is not None}
-        try:
-            secs = sum(_MULTIPLIERS[unit] * float(val) for unit, val in matches.items())
-            return timedelta(seconds=sign * secs)
-        except (ValueError, KeyError) as e:
-            msg = f"Invalid time value in: {period}"
-            raise ValueError(msg) from e
+        if matches:
+            try:
+                secs = sum(_MULTIPLIERS[unit] * float(val) for unit, val in matches.items())
+                return timedelta(seconds=sign * secs)
+            except (ValueError, KeyError) as e:
+                msg = f"Invalid time value in: {period}"
+                raise ValueError(msg) from e
 
     msg = f"Unsupported time format: {period}"
     raise ValueError(msg)
