@@ -245,3 +245,26 @@ def test_frozen_dataclasses_with_connections_stay_equal():
     connected.changed.connect(print)
     assert connected == FrozenModel()
     assert dataclasses.asdict(connected) == {"value": 1}
+
+
+def test_slotted_without_weakref_does_not_leak_bound_signal():
+    """Failed weakref creation leaves no leaked BoundSignal in the descriptor."""
+
+    class SlottedNoWeakref:
+        __slots__ = ("x",)
+        changed = Signal[int]()
+
+    obj = SlottedNoWeakref()
+    descriptor = SlottedNoWeakref.__dict__["changed"]
+
+    with pytest.raises(TypeError, match="weak reference"):
+        _ = obj.changed
+
+    assert descriptor._bound_signals == {}  # noqa: SLF001
+    assert descriptor._weak_refs == {}  # noqa: SLF001
+
+    with pytest.raises(TypeError, match="weak reference"):
+        _ = obj.changed
+
+    assert descriptor._bound_signals == {}  # noqa: SLF001
+    assert descriptor._weak_refs == {}  # noqa: SLF001

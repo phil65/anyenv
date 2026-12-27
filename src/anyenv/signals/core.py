@@ -134,18 +134,22 @@ class Signal[*Ts]:
     def _get_slotted(self, obj: object) -> BoundSignal[*Ts]:
         obj_id = id(obj)
         if obj_id not in self._bound_signals:
+            # Set up cleanup callback when obj is garbage collected.
+            # Create the weakref before storing anything so objects without
+            # __weakref__ raise TypeError without leaking a BoundSignal.
+            def cleanup(_: object) -> None:
+                self._bound_signals.pop(obj_id, None)
+                self._weak_refs.pop(obj_id, None)
+
+            weak_ref = ref(obj, cleanup)
+
             # setdefault: if two threads get here, both use the one stored first.
             new = BoundSignal[*Ts]()
             if self._bound_signals.setdefault(obj_id, new) is not new:
                 return self._bound_signals[obj_id]
 
-            # Set up cleanup callback when obj is garbage collected
-            def cleanup(_: object) -> None:
-                self._bound_signals.pop(obj_id, None)
-                self._weak_refs.pop(obj_id, None)
-
             # Store the weak reference to keep it alive
-            self._weak_refs[obj_id] = ref(obj, cleanup)
+            self._weak_refs[obj_id] = weak_ref
         return self._bound_signals[obj_id]
 
 
