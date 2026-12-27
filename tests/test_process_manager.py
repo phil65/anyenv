@@ -276,7 +276,6 @@ class TestProcessOutput:
 SHOW_STDIN = "import sys; print(repr(sys.stdin.read()))"
 STDIN_SCRIPT = f"""
 import asyncio, sys
-from anyenv.lsp_servers._runner import _default_executor
 from anyenv.process_manager import ProcessManager
 
 async def main():
@@ -284,7 +283,6 @@ async def main():
     process = await manager.start_process(sys.executable, ["-c", {SHOW_STDIN!r}])
     await manager.wait_for_exit(process)
     print((await manager.get_output(process)).stdout.strip())
-    print((await _default_executor(sys.argv[1])).stdout.strip())
 
 asyncio.run(main())
 print(repr(sys.stdin.read()))
@@ -293,16 +291,15 @@ print(repr(sys.stdin.read()))
 
 def test_commands_do_not_read_the_input_of_the_program():
     """They get an empty input; that of the program stays for the program."""
-    shell_command = subprocess.list2cmdline([sys.executable, "-c", SHOW_STDIN])
     result = subprocess.run(
-        [sys.executable, "-c", STDIN_SCRIPT, shell_command],
+        [sys.executable, "-c", STDIN_SCRIPT],
         input="message",
         capture_output=True,
         text=True,
         check=True,
         timeout=60,
     )
-    assert result.stdout.split() == ["''", "''", "'message'"]
+    assert result.stdout.split() == ["''", "'message'"]
 
 
 def test_combined_output_keeps_the_order():

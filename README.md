@@ -187,13 +187,6 @@ Parse errors raise `JsonLoadError` / `TomlLoadError`, a failed validation a `Typ
 `backend="stdlib"` (or `"orjson"`, `"pydantic"`, `"msgspec"`) picks a JSON backend
 explicitly.
 
-## LSP diagnostics
-
-`anyenv.lsp_servers.DiagnosticRunner` runs the CLI diagnostics of language servers
-(pyright, mypy, ty, ...): `register_defaults()` registers the known ones, `run(server_id,
-files)` runs one, `run_all(files, concurrency=n)` runs up to `n` servers at once (default:
-one after another).
-
 ## Package Installation
 
 Programmatically install Python packages across environments:

@@ -174,18 +174,6 @@ def test_windows_batch_rewraps_scripts():
 
 
 @unix_only
-def test_diagnostic_command_quotes_files(sandbox: Path):
-    """File names joined into an LSP diagnostic command stay single arguments."""
-    from anyenv.lsp_servers._servers.python_lsps import PYRIGHT
-
-    files = ["$(touch CANARY).py", "with space.py"]
-    command = PYRIGHT.build_diagnostic_command(files)
-    out = sh(command.replace("pyright", "printf '%s\\n'", 1)).stdout
-    assert out.splitlines() == ["--outputjson", *files]
-    assert_untouched(sandbox)
-
-
-@unix_only
 async def test_task_runner_quotes_cwd_and_args(sandbox: Path):
     """A task's cwd and arguments are literals."""
     from anyenv.task_runners import JustRunner
